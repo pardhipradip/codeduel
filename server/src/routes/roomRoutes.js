@@ -10,7 +10,10 @@ const {
   joinRoom,
   getRoomDetails,
   toggleReady,
-  startMatch
+  startMatch,
+  endMatch,
+  kickPlayer,
+  getLiveLeaderboard
 } = require('../services/roomService');
 const { supabaseAdmin } = require('../lib/supabaseAdmin');
 
@@ -122,6 +125,47 @@ router.post('/:id/start', requireAuth, async (req, res) => {
     return res.status(200).json({ success: true, room });
   } catch (err) {
     console.error('[POST /api/rooms/:id/start] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// GET /api/rooms/:id/leaderboard - Get current live standings
+router.get('/:id/leaderboard', requireAuth, async (req, res) => {
+  try {
+    const standings = await getLiveLeaderboard(req.params.id);
+    return res.status(200).json({ leaderboard: standings });
+  } catch (err) {
+    console.error('[GET /api/rooms/:id/leaderboard] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// POST /api/rooms/:id/end - Host ends match early
+router.post('/:id/end', requireAuth, async (req, res) => {
+  try {
+    const room = await endMatch({
+      hostId: req.user.id,
+      roomId: req.params.id
+    });
+    return res.status(200).json({ success: true, room });
+  } catch (err) {
+    console.error('[POST /api/rooms/:id/end] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// POST /api/rooms/:id/kick - Host removes player
+router.post('/:id/kick', requireAuth, async (req, res) => {
+  try {
+    const { targetUserId } = req.body;
+    await kickPlayer({
+      hostId: req.user.id,
+      roomId: req.params.id,
+      targetUserId
+    });
+    return res.status(200).json({ success: true });
+  } catch (err) {
+    console.error('[POST /api/rooms/:id/kick] Error:', err.message);
     return res.status(400).json({ error: err.message });
   }
 });

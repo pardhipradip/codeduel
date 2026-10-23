@@ -10,6 +10,7 @@ import Practice from './pages/Practice';
 import Lobby from './pages/Lobby';
 import CreateRoom from './pages/CreateRoom';
 import WaitingRoom from './pages/WaitingRoom';
+import Arena from './pages/Arena';
 
 export default function App() {
   return (
@@ -73,6 +74,16 @@ export default function App() {
                 element={
                   <ProtectedRoute>
                     <WaitingRoom />
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Live Match Arena */}
+              <Route
+                path="/arena/:code"
+                element={
+                  <ProtectedRoute>
+                    <Arena />
                   </ProtectedRoute>
                 }
               />

@@ -279,10 +279,152 @@ async function startMatch({ hostId, roomId }) {
   return updatedRoom;
 }
 
+/**
+ * Host ends match early (status -> finished)
+ */
+async function endMatch({ hostId, roomId }) {
+  const { data: room, error: fetchError } = await supabaseAdmin
+    .from('rooms')
+    .select('*')
+    .eq('id', roomId)
+    .single();
+
+  if (fetchError || !room) {
+    throw new Error('Room not found.');
+  }
+
+  if (room.host_id !== hostId) {
+    throw new Error('Only the room host can end the match.');
+  }
+
+  const { data: updatedRoom, error } = await supabaseAdmin
+    .from('rooms')
+    .update({ status: 'finished' })
+    .eq('id', roomId)
+    .select('*')
+    .single();
+
+  if (error) {
+    throw new Error('Failed to end match.');
+  }
+
+  return updatedRoom;
+}
+
+/**
+ * Host kicks a player from the room
+ */
+async function kickPlayer({ hostId, roomId, targetUserId }) {
+  const { data: room } = await supabaseAdmin.from('rooms').select('host_id').eq('id', roomId).single();
+  if (room?.host_id !== hostId) {
+    throw new Error('Only the host can kick players.');
+  }
+  if (hostId === targetUserId) {
+    throw new Error('Host cannot kick themselves.');
+  }
+
+  await supabaseAdmin
+    .from('room_members')
+    .delete()
+    .eq('room_id', roomId)
+    .eq('user_id', targetUserId);
+
+  return { success: true };
+}
+
+/**
+ * Compute live leaderboard based on room ranking rules
+ */
+async function getLiveLeaderboard(roomId) {
+  // Fetch room details
+  const { data: room } = await supabaseAdmin.from('rooms').select('*').eq('id', roomId).single();
+  if (!room) throw new Error('Room not found.');
+
+  // Fetch all players
+  const { data: members } = await supabaseAdmin
+    .from('room_members')
+    .select('user_id, role, violation_count, disqualified, users(username, rating)')
+    .eq('room_id', roomId)
+    .eq('role', 'player');
+
+  // Fetch all submissions for this room
+  const { data: submissions } = await supabaseAdmin
+    .from('submissions')
+    .select('*')
+    .eq('room_id', roomId);
+
+  const startTime = room.started_at ? new Date(room.started_at).getTime() : Date.now();
+
+  // Find best submission per player
+  const leaderboard = (members || []).map((m) => {
+    const userSubmissions = (submissions || []).filter(s => s.user_id === m.user_id);
+    
+    // Sort submissions: Highest tests passed, then lowest efficiency score, then earliest submission
+    userSubmissions.sort((a, b) => {
+      if (b.tests_passed !== a.tests_passed) return b.tests_passed - a.tests_passed;
+      if (a.efficiency_score !== b.efficiency_score) return a.efficiency_score - b.efficiency_score;
+      return new Date(a.submitted_at).getTime() - new Date(b.submitted_at).getTime();
+    });
+
+    const best = userSubmissions[0];
+    const submitTime = best ? new Date(best.submitted_at).getTime() : null;
+    const finishTimeSec = submitTime ? Math.max(0, Math.round((submitTime - startTime) / 1000)) : 999999;
+
+    return {
+      userId: m.user_id,
+      username: m.users?.username || 'Duelist',
+      rating: m.users?.rating || 1000,
+      isHost: m.user_id === room.host_id,
+      disqualified: m.disqualified,
+      violationCount: m.violation_count || 0,
+      testsPassed: best ? best.tests_passed : 0,
+      totalTests: best ? best.total_tests : 3,
+      efficiencyScore: best ? parseFloat(best.efficiency_score) : 9999,
+      finishTimeSec: finishTimeSec,
+      verdict: best ? best.verdict : 'Pending'
+    };
+  });
+
+  // Sort by ranking priority:
+  // 1. Disqualified players always rank last
+  // 2. 0 tests passed rank below anyone with >= 1 passed test
+  // 3. Tests Passed (DESC) -> Efficiency (ASC) -> Time (ASC)
+  leaderboard.sort((a, b) => {
+    if (a.disqualified && !b.disqualified) return 1;
+    if (!a.disqualified && b.disqualified) return -1;
+
+    // Both passed at least 1 test?
+    const aHasPassed = a.testsPassed > 0;
+    const bHasPassed = b.testsPassed > 0;
+    if (aHasPassed && !bHasPassed) return -1;
+    if (!aHasPassed && bHasPassed) return 1;
+
+    // Default chain: Tests Passed (more is better)
+    if (b.testsPassed !== a.testsPassed) {
+      return b.testsPassed - a.testsPassed;
+    }
+    // Efficiency (lower is better)
+    if (a.efficiencyScore !== b.efficiencyScore) {
+      return a.efficiencyScore - b.efficiencyScore;
+    }
+    // Time (earlier is better)
+    return a.finishTimeSec - b.finishTimeSec;
+  });
+
+  // Assign ranks
+  return leaderboard.map((item, index) => ({
+    ...item,
+    rank: index + 1
+  }));
+}
+
 module.exports = {
   createRoom,
   joinRoom,
   getRoomDetails,
   toggleReady,
-  startMatch
+  startMatch,
+  endMatch,
+  kickPlayer,
+  getLiveLeaderboard
 };
