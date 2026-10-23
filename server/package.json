@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test:judge": "node test-judge0.js"
+    "test:judge": "node test-judge0.js",
+    "test:api": "node test-api.js"
   },
   "keywords": [
     "codeduel",

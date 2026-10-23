@@ -132,7 +132,7 @@ CREATE TABLE IF NOT EXISTS public.room_members (
 -- ====================================================================
 CREATE TABLE IF NOT EXISTS public.submissions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    room_id UUID REFERENCES public.rooms(id) ON DELETE CASCADE NOT NULL,
+    room_id UUID REFERENCES public.rooms(id) ON DELETE CASCADE, -- NULL for solo practice mode
     user_id UUID REFERENCES public.users(id) ON DELETE CASCADE NOT NULL,
     question_id UUID REFERENCES public.questions(id) ON DELETE CASCADE NOT NULL,
     code TEXT NOT NULL,
@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS public.submissions (
 -- ====================================================================
 CREATE TABLE IF NOT EXISTS public.results (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    room_id UUID REFERENCES public.rooms(id) ON DELETE CASCADE NOT NULL,
+    room_id UUID REFERENCES public.rooms(id) ON DELETE CASCADE, -- NULL for solo practice mode
     user_id UUID REFERENCES public.users(id) ON DELETE CASCADE NOT NULL,
     rank INT NOT NULL,
     tests_passed INT DEFAULT 0 NOT NULL,
@@ -181,7 +181,7 @@ CREATE TABLE IF NOT EXISTS public.achievements (
 -- ====================================================================
 CREATE TABLE IF NOT EXISTS public.violations (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    room_id UUID REFERENCES public.rooms(id) ON DELETE CASCADE NOT NULL,
+    room_id UUID REFERENCES public.rooms(id) ON DELETE CASCADE, -- NULL for solo practice mode
     user_id UUID REFERENCES public.users(id) ON DELETE CASCADE NOT NULL,
     type TEXT CHECK (type IN ('tab_hidden', 'window_blur', 'fullscreen_exit', 'paste', 'copy')) NOT NULL,
     occurred_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,

@@ -4,8 +4,8 @@
  * What it does:
  * 1. Loads environment variables securely from .env
  * 2. Sets up security headers (Helmet) and Cross-Origin Resource Sharing (CORS)
- * 3. Provides a health check endpoint for monitoring and keep-alive pings (UptimeRobot)
- * 4. Starts the Express web server on the configured PORT
+ * 3. Mounts judging, questions, and room endpoints
+ * 4. Provides a health check endpoint for monitoring and keep-alive pings (UptimeRobot)
  */
 
 const express = require('express');
@@ -13,32 +13,46 @@ const cors = require('cors');
 const helmet = require('helmet');
 const dotenv = require('dotenv');
 
-// Load environment variables from .env file
+// Load environment variables
 dotenv.config();
+
+// Import Routes
+const judgeRoutes = require('./routes/judgeRoutes');
+const questionRoutes = require('./routes/questionRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
 
-// Security Middleware: Helmet sets secure HTTP response headers
+// Security Middleware
 app.use(helmet());
 
-// CORS Middleware: Restricts access to only our frontend client
+// CORS Middleware
 app.use(cors({
   origin: CLIENT_URL,
   credentials: true
 }));
 
-// Body parser: Allows the server to read incoming JSON in request bodies
+// Body parser
 app.use(express.json({ limit: '1mb' }));
 
-// Health Check Endpoint (Used by UptimeRobot & local testing)
+// Health Check Endpoint (Used by UptimeRobot & local monitoring)
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     status: 'ok',
     service: 'CodeDuel API',
     timestamp: new Date().toISOString()
   });
+});
+
+// API Routes
+app.use('/api', judgeRoutes);
+app.use('/api/questions', questionRoutes);
+
+// Global Error Handler
+app.use((err, req, res, next) => {
+  console.error('[Unhandled Server Error]', err);
+  res.status(500).json({ error: 'Internal server error occurred.' });
 });
 
 // Start the server
