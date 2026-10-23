@@ -1,7 +1,13 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const rawUrl = import.meta.env.VITE_SUPABASE_URL || '';
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+
+// Clean the URL: Remove any accidental '/rest/v1' or trailing slashes
+const supabaseUrl = rawUrl
+  .replace(/\/rest\/v1\/?$/i, '')
+  .replace(/\/+$/, '')
+  .trim();
 
 if (!supabaseUrl || !supabaseAnonKey) {
   console.warn(
