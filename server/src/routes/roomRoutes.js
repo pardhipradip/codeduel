@@ -1,0 +1,129 @@
+/**
+ * roomRoutes.js - Multiplayer Room HTTP API
+ */
+
+const express = require('express');
+const router = express.Router();
+const { requireAuth } = require('../middleware/auth');
+const {
+  createRoom,
+  joinRoom,
+  getRoomDetails,
+  toggleReady,
+  startMatch
+} = require('../services/roomService');
+const { supabaseAdmin } = require('../lib/supabaseAdmin');
+
+// POST /api/rooms - Create Room
+router.post('/', requireAuth, async (req, res) => {
+  try {
+    const room = await createRoom({
+      hostId: req.user.id,
+      ...req.body
+    });
+    return res.status(201).json({ success: true, room });
+  } catch (err) {
+    console.error('[POST /api/rooms] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// POST /api/rooms/join - Join Room by 6-character code
+router.post('/join', requireAuth, async (req, res) => {
+  try {
+    const { code, role } = req.body;
+    if (!code) {
+      return res.status(400).json({ error: 'Room code is required.' });
+    }
+
+    const result = await joinRoom({
+      userId: req.user.id,
+      code,
+      role: role || 'player'
+    });
+
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error('[POST /api/rooms/join] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// GET /api/rooms/public - List available public rooms
+router.get('/public', requireAuth, async (req, res) => {
+  try {
+    const { data: rooms, error } = await supabaseAdmin
+      .from('rooms')
+      .select('id, code, language, max_players, criteria, status, duration_min, anti_cheat, created_at, host:users!rooms_host_id_fkey(username, rating)')
+      .eq('is_public', true)
+      .in('status', ['waiting', 'live'])
+      .order('created_at', { ascending: false })
+      .limit(20);
+
+    if (error) throw error;
+
+    // Fetch player counts
+    const roomsWithCounts = await Promise.all(
+      (rooms || []).map(async (room) => {
+        const { count } = await supabaseAdmin
+          .from('room_members')
+          .select('user_id', { count: 'exact', head: true })
+          .eq('room_id', room.id)
+          .eq('role', 'player');
+
+        return {
+          ...room,
+          playerCount: count || 0
+        };
+      })
+    );
+
+    return res.status(200).json({ rooms: roomsWithCounts });
+  } catch (err) {
+    console.error('[GET /api/rooms/public] Error:', err.message);
+    return res.status(500).json({ error: 'Failed to fetch public rooms.' });
+  }
+});
+
+// GET /api/rooms/:code - Fetch room details
+router.get('/:code', requireAuth, async (req, res) => {
+  try {
+    const room = await getRoomDetails(req.params.code);
+    return res.status(200).json({ room });
+  } catch (err) {
+    console.error('[GET /api/rooms/:code] Error:', err.message);
+    return res.status(404).json({ error: err.message });
+  }
+});
+
+// POST /api/rooms/:id/ready - Toggle ready status
+router.post('/:id/ready', requireAuth, async (req, res) => {
+  try {
+    const { ready } = req.body;
+    const member = await toggleReady({
+      userId: req.user.id,
+      roomId: req.params.id,
+      ready: typeof ready === 'boolean' ? ready : true
+    });
+    return res.status(200).json({ success: true, member });
+  } catch (err) {
+    console.error('[POST /api/rooms/:id/ready] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// POST /api/rooms/:id/start - Host starts match
+router.post('/:id/start', requireAuth, async (req, res) => {
+  try {
+    const room = await startMatch({
+      hostId: req.user.id,
+      roomId: req.params.id
+    });
+    return res.status(200).json({ success: true, room });
+  } catch (err) {
+    console.error('[POST /api/rooms/:id/start] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+module.exports = router;

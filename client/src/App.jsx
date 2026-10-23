@@ -7,6 +7,9 @@ import Landing from './pages/Landing';
 import Auth from './pages/Auth';
 import Dashboard from './pages/Dashboard';
 import Practice from './pages/Practice';
+import Lobby from './pages/Lobby';
+import CreateRoom from './pages/CreateRoom';
+import WaitingRoom from './pages/WaitingRoom';
 
 export default function App() {
   return (
@@ -30,7 +33,7 @@ export default function App() {
                 }
               />
 
-              {/* Solo Practice Mode (Monaco Editor & Cloud Judging) */}
+              {/* Solo Practice Mode */}
               <Route
                 path="/practice"
                 element={
@@ -48,12 +51,28 @@ export default function App() {
                 }
               />
 
-              {/* Placeholder for Lobby (Phase 7) */}
+              {/* Multiplayer Rooms */}
               <Route
                 path="/lobby"
                 element={
                   <ProtectedRoute>
-                    <Navigate to="/dashboard" replace />
+                    <Lobby />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/create-room"
+                element={
+                  <ProtectedRoute>
+                    <CreateRoom />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/room/:code"
+                element={
+                  <ProtectedRoute>
+                    <WaitingRoom />
                   </ProtectedRoute>
                 }
               />

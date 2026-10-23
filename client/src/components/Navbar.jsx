@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Swords, LogOut, User, Trophy, LayoutDashboard } from 'lucide-react';
+import { Swords, LogOut, User, Trophy, LayoutDashboard, Code } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export default function Navbar() {
@@ -47,11 +47,19 @@ export default function Navbar() {
               </Link>
 
               <Link
+                to="/lobby"
+                className="flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors"
+              >
+                <Swords className="w-4 h-4 text-indigo-400" />
+                Lobby
+              </Link>
+
+              <Link
                 to="/practice"
                 className="flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors"
               >
-                <Swords className="w-4 h-4 text-emerald-400" />
-                Solo Practice
+                <Code className="w-4 h-4 text-emerald-400" />
+                Practice
               </Link>
 
               {/* User Rating Badge */}
