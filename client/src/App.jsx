@@ -6,6 +6,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import Landing from './pages/Landing';
 import Auth from './pages/Auth';
 import Dashboard from './pages/Dashboard';
+import Practice from './pages/Practice';
 
 export default function App() {
   return (
@@ -25,6 +26,24 @@ export default function App() {
                 element={
                   <ProtectedRoute>
                     <Dashboard />
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Solo Practice Mode (Monaco Editor & Cloud Judging) */}
+              <Route
+                path="/practice"
+                element={
+                  <ProtectedRoute>
+                    <Practice />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/practice/:questionId"
+                element={
+                  <ProtectedRoute>
+                    <Practice />
                   </ProtectedRoute>
                 }
               />

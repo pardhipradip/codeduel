@@ -46,6 +46,14 @@ export default function Navbar() {
                 Dashboard
               </Link>
 
+              <Link
+                to="/practice"
+                className="flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors"
+              >
+                <Swords className="w-4 h-4 text-emerald-400" />
+                Solo Practice
+              </Link>
+
               {/* User Rating Badge */}
               <div className="flex items-center gap-2 bg-slate-800/80 border border-slate-700/60 px-3 py-1.5 rounded-lg text-xs font-mono">
                 <Trophy className="w-3.5 h-3.5 text-amber-400" />

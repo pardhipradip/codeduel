@@ -43,6 +43,13 @@ export default function Dashboard() {
 
           <div className="flex items-center gap-3">
             <Link
+              to="/practice"
+              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-600/30 transition-all"
+            >
+              <Code className="w-4 h-4" />
+              Solo Practice
+            </Link>
+            <Link
               to="/lobby"
               className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition-all"
             >
