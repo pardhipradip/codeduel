@@ -11,6 +11,7 @@ import Lobby from './pages/Lobby';
 import CreateRoom from './pages/CreateRoom';
 import WaitingRoom from './pages/WaitingRoom';
 import Arena from './pages/Arena';
+import Results from './pages/Results';
 
 export default function App() {
   return (
@@ -84,6 +85,16 @@ export default function App() {
                 element={
                   <ProtectedRoute>
                     <Arena />
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Match Results */}
+              <Route
+                path="/results/:code"
+                element={
+                  <ProtectedRoute>
+                    <Results />
                   </ProtectedRoute>
                 }
               />

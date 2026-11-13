@@ -20,6 +20,7 @@ dotenv.config();
 const judgeRoutes = require('./routes/judgeRoutes');
 const questionRoutes = require('./routes/questionRoutes');
 const roomRoutes = require('./routes/roomRoutes');
+const friendRoutes = require('./routes/friendRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -50,6 +51,7 @@ app.get('/api/health', (req, res) => {
 app.use('/api', judgeRoutes);
 app.use('/api/questions', questionRoutes);
 app.use('/api/rooms', roomRoutes);
+app.use('/api/friends', friendRoutes);
 
 // Global Error Handler
 app.use((err, req, res, next) => {

@@ -15,6 +15,7 @@ const {
   kickPlayer,
   getLiveLeaderboard
 } = require('../services/roomService');
+const { finalizeMatch, getRoomResults } = require('../services/rankingService');
 const { supabaseAdmin } = require('../lib/supabaseAdmin');
 
 // POST /api/rooms - Create Room
@@ -166,6 +167,69 @@ router.post('/:id/kick', requireAuth, async (req, res) => {
     return res.status(200).json({ success: true });
   } catch (err) {
     console.error('[POST /api/rooms/:id/kick] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// POST /api/rooms/:id/finalize - Compute final ranks, Elo changes, and badges
+router.post('/:id/finalize', requireAuth, async (req, res) => {
+  try {
+    const results = await finalizeMatch(req.params.id);
+    return res.status(200).json({ success: true, ...results });
+  } catch (err) {
+    console.error('[POST /api/rooms/:id/finalize] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// GET /api/rooms/:code/results - Fetch persistent results for room
+router.get('/:code/results', requireAuth, async (req, res) => {
+  try {
+    const data = await getRoomResults(req.params.code);
+    return res.status(200).json(data);
+  } catch (err) {
+    console.error('[GET /api/rooms/:code/results] Error:', err.message);
+    return res.status(404).json({ error: err.message });
+  }
+});
+
+// POST /api/rooms/:id/rematch - Host creates instant rematch room with same rules
+router.post('/:id/rematch', requireAuth, async (req, res) => {
+  try {
+    const { data: oldRoom } = await supabaseAdmin
+      .from('rooms')
+      .select('*')
+      .eq('id', req.params.id)
+      .single();
+
+    if (!oldRoom) throw new Error('Original room not found.');
+
+    // Fetch linked questions
+    const { data: questions } = await supabaseAdmin
+      .from('room_questions')
+      .select('question_id')
+      .eq('room_id', oldRoom.id);
+
+    // Create fresh room
+    const newRoom = await createRoom({
+      hostId: req.user.id,
+      language: oldRoom.language,
+      maxPlayers: oldRoom.max_players,
+      criteria: oldRoom.criteria,
+      durationMin: oldRoom.duration_min,
+      isPublic: oldRoom.is_public,
+      questionIds: (questions || []).map(q => q.question_id),
+      antiCheat: oldRoom.anti_cheat,
+      maxViolations: oldRoom.max_violations,
+      violationAction: oldRoom.violation_action,
+      requireFullscreen: oldRoom.require_fullscreen,
+      blockPaste: oldRoom.block_paste,
+      penaltySeconds: oldRoom.penalty_seconds
+    });
+
+    return res.status(201).json({ success: true, newRoom });
+  } catch (err) {
+    console.error('[POST /api/rooms/:id/rematch] Error:', err.message);
     return res.status(400).json({ error: err.message });
   }
 });

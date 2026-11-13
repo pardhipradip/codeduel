@@ -20,7 +20,11 @@ import {
   RotateCcw,
   Sparkles,
   StopCircle,
-  UserX
+  UserX,
+  UserPlus,
+  Check,
+  Flame,
+  ArrowRight
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -100,6 +104,14 @@ export default function Arena() {
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showHostPanel, setShowHostPanel] = useState(false);
   const [recentNotification, setRecentNotification] = useState('');
+
+  // Outcome Modal State (You Win / Defeat)
+  const [outcomeModal, setOutcomeModal] = useState({
+    show: false,
+    isWinner: false,
+    winnerName: ''
+  });
+  const [rematching, setRematching] = useState(false);
 
   // Debounced snapshot broadcaster ref
   const broadcastTimeoutRef = useRef(null);
@@ -182,8 +194,26 @@ export default function Arena() {
           });
         }
       })
+      .on('broadcast', { event: 'match_finished' }, ({ payload }) => {
+        setMatchEnded(true);
+        const amIWinner = payload.winnerId === user?.id;
+        setOutcomeModal({
+          show: true,
+          isWinner: amIWinner,
+          winnerName: payload.winnerName,
+          winnerId: payload.winnerId
+        });
+        if (amIWinner) {
+          confetti({ particleCount: 150, spread: 90, origin: { y: 0.5 } });
+        }
+      })
       .on('broadcast', { event: 'match_ended' }, () => {
         setMatchEnded(true);
+      })
+      .on('broadcast', { event: 'rematch_created' }, ({ payload }) => {
+        if (payload.newRoomCode) {
+          navigate(`/room/${payload.newRoomCode}`);
+        }
       })
       .subscribe();
 
@@ -279,6 +309,30 @@ export default function Arena() {
         confetti({ particleCount: 120, spread: 80, origin: { y: 0.6 } });
       }
 
+      // Check if player solved ALL test cases -> Instant Victory!
+      if (data.verdict === 'Accepted' && data.testsPassed === data.totalTests) {
+        // Finalize match on the server (calculates Elo, updates users, inserts results)
+        await apiRequest(`/api/rooms/${room.id}/finalize`, { method: 'POST' });
+
+        // Broadcast to everyone in the room
+        supabase.channel(`room:${code}`).send({
+          type: 'broadcast',
+          event: 'match_finished',
+          payload: {
+            winnerId: user.id,
+            winnerName: currentMember?.username || 'You'
+          }
+        });
+
+        setMatchEnded(true);
+        setOutcomeModal({
+          show: true,
+          isWinner: true,
+          winnerName: currentMember?.username || 'You',
+          winnerId: user.id
+        });
+      }
+
       // Broadcast submission update to room channel
       supabase.channel(`room:${code}`).send({
         type: 'broadcast',
@@ -316,6 +370,44 @@ export default function Arena() {
       } catch (err) {
         setError(err.message);
       }
+    }
+  };
+
+  const [friendRequested, setFriendRequested] = useState(false);
+
+  // Rematch action
+  const handleRematch = async () => {
+    if (!room) return;
+    setRematching(true);
+    try {
+      const data = await apiRequest(`/api/rooms/${room.id}/rematch`, {
+        method: 'POST'
+      });
+      // Broadcast to room
+      supabase.channel(`room:${code}`).send({
+        type: 'broadcast',
+        event: 'rematch_created',
+        payload: { newRoomCode: data.newRoom.code }
+      });
+      navigate(`/room/${data.newRoom.code}`);
+    } catch (err) {
+      setError(err.message || 'Failed to initialize rematch.');
+    } finally {
+      setRematching(false);
+    }
+  };
+
+  // Add Opponent as Friend
+  const handleAddFriend = async (targetUserId) => {
+    if (!targetUserId || targetUserId === user?.id) return;
+    try {
+      await apiRequest('/api/friends/request', {
+        method: 'POST',
+        body: JSON.stringify({ targetUserId })
+      });
+      setFriendRequested(true);
+    } catch (err) {
+      console.error('Friend request error:', err);
     }
   };
 
@@ -659,18 +751,105 @@ export default function Arena() {
         </div>
       )}
 
-      {/* Match Ended Announcement Overlay */}
-      {matchEnded && (
+      {/* Dramatic Instant Win / Defeat Modal */}
+      {outcomeModal.show && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-8 text-center shadow-2xl relative overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            {/* Glow background */}
+            <div className={`absolute top-0 left-1/2 -translate-x-1/2 w-48 h-48 rounded-full blur-3xl pointer-events-none ${
+              outcomeModal.isWinner ? 'bg-amber-500/20' : 'bg-red-500/20'
+            }`} />
+
+            {/* Icon */}
+            <div className="inline-flex p-4 rounded-3xl mb-4 relative z-10">
+              {outcomeModal.isWinner ? (
+                <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl shadow-xl shadow-amber-500/20">
+                  <Trophy className="w-14 h-14 text-amber-400 animate-bounce" />
+                </div>
+              ) : (
+                <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-2xl shadow-xl shadow-red-500/20">
+                  <XCircle className="w-14 h-14 text-red-400" />
+                </div>
+              )}
+            </div>
+
+            {/* Title */}
+            <h2 className={`text-3xl md:text-4xl font-black mb-2 relative z-10 ${
+              outcomeModal.isWinner 
+                ? 'text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500'
+                : 'text-red-400'
+            }`}>
+              {outcomeModal.isWinner ? 'YOU WIN!' : 'DEFEAT'}
+            </h2>
+
+            <p className="text-xs text-slate-400 max-w-xs mx-auto mb-6 relative z-10 leading-relaxed">
+              {outcomeModal.isWinner
+                ? 'Flawless execution! You passed all test cases first and won the match.'
+                : `${outcomeModal.winnerName} solved all test cases first and claimed 1st place!`}
+            </p>
+
+            {/* Actions */}
+            <div className="space-y-2.5 relative z-10">
+              <button
+                onClick={() => navigate(`/results/${code}`)}
+                className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 transition-all"
+              >
+                <Trophy className="w-4 h-4 text-amber-300" /> View Full Results & Rating Updates
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleRematch}
+                  disabled={rematching}
+                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors shadow-md shadow-emerald-600/20"
+                >
+                  {rematching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                  Rematch
+                </button>
+
+                <button
+                  onClick={() => navigate('/lobby')}
+                  className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded-xl text-xs transition-colors"
+                >
+                  Return to Lobby
+                </button>
+              </div>
+
+              {/* Add Winner as Friend (if defeated) */}
+              {!outcomeModal.isWinner && outcomeModal.winnerId && outcomeModal.winnerId !== user?.id && (
+                <button
+                  onClick={() => handleAddFriend(outcomeModal.winnerId)}
+                  disabled={friendRequested}
+                  className="w-full py-2 bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-300 font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors mt-2"
+                >
+                  {friendRequested ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Friend Request Sent
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-3.5 h-3.5 text-indigo-400" /> Add {outcomeModal.winnerName} as Friend
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Match Ended Announcement Overlay (Fallback when modal closed) */}
+      {matchEnded && !outcomeModal.show && (
         <div className="fixed bottom-6 right-6 z-40 bg-indigo-950/90 border border-indigo-700/80 p-4 rounded-2xl shadow-2xl flex items-center gap-4">
           <div>
             <h4 className="text-xs font-bold text-white">Match has Ended!</h4>
             <p className="text-[11px] text-slate-300">Submissions are frozen. View the final standings.</p>
           </div>
           <button
-            onClick={() => setShowLeaderboard(true)}
+            onClick={() => navigate(`/results/${code}`)}
             className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg text-xs"
           >
-            View Leaderboard
+            View Results
           </button>
         </div>
       )}

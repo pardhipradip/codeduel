@@ -7,6 +7,7 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [onlineUserIds, setOnlineUserIds] = useState(new Set());
 
   // Fetch user profile from public.users table
   const fetchProfile = async (userId) => {
@@ -52,6 +53,35 @@ export function AuthProvider({ children }) {
       subscription.unsubscribe();
     };
   }, []);
+
+  // Supabase Realtime Presence to track Online / Offline status
+  useEffect(() => {
+    if (!user) return;
+
+    const presenceChannel = supabase.channel('online-presence', {
+      config: { presence: { key: user.id } }
+    });
+
+    presenceChannel
+      .on('presence', { event: 'sync' }, () => {
+        const state = presenceChannel.presenceState();
+        const ids = new Set();
+        Object.keys(state).forEach(key => ids.add(key));
+        setOnlineUserIds(ids);
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          await presenceChannel.track({
+            userId: user.id,
+            onlineAt: new Date().toISOString()
+          });
+        }
+      });
+
+    return () => {
+      supabase.removeChannel(presenceChannel);
+    };
+  }, [user]);
 
   // Sign Up with Email, Password, and Username
   const signUp = async (email, password, username) => {
@@ -104,6 +134,8 @@ export function AuthProvider({ children }) {
         user,
         profile,
         loading,
+        onlineUserIds,
+        isUserOnline: (id) => onlineUserIds.has(id),
         signUp,
         signIn,
         signInWithGoogle,

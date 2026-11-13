@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { 
   Trophy, 
@@ -9,12 +9,20 @@ import {
   Code, 
   ArrowRight, 
   Award, 
-  Play
+  Play,
+  Clock,
+  Cpu,
+  Sparkles
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { supabase } from '../lib/supabaseClient';
 
 export default function Dashboard() {
   const { user, profile } = useAuth();
+
+  const [submissions, setSubmissions] = useState([]);
+  const [achievements, setAchievements] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(true);
 
   const rating = profile?.rating ?? 1000;
   const wins = profile?.wins ?? 0;
@@ -22,6 +30,38 @@ export default function Dashboard() {
   const totalMatches = wins + losses;
   const winRate = totalMatches > 0 ? Math.round((wins / totalMatches) * 100) : 0;
   const username = profile?.username || user?.email?.split('@')[0] || 'Duelist';
+
+  useEffect(() => {
+    async function loadUserData() {
+      if (!user) return;
+      try {
+        setLoadingHistory(true);
+        // Fetch recent submissions
+        const { data: subs } = await supabase
+          .from('submissions')
+          .select('*, questions(title, difficulty)')
+          .eq('user_id', user.id)
+          .order('submitted_at', { ascending: false })
+          .limit(6);
+
+        // Fetch user badges
+        const { data: achs } = await supabase
+          .from('achievements')
+          .select('*')
+          .eq('user_id', user.id);
+
+        setSubmissions(subs || []);
+        setAchievements(achs || []);
+      } catch (err) {
+        console.error('Failed to load user history:', err);
+      } finally {
+        setLoadingHistory(false);
+      }
+    }
+    loadUserData();
+  }, [user]);
+
+  const hasBadge = (badgeName) => achievements.some(a => a.badge === badgeName);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 py-10 px-6">
@@ -37,7 +77,7 @@ export default function Dashboard() {
               Welcome back, <span className="text-indigo-400">{username}</span>!
             </h1>
             <p className="text-xs md:text-sm text-slate-400 mt-1">
-              Your match statistics and performance logs are synchronized with Supabase cloud.
+              Your match statistics, Elo rating, and performance logs are synchronized with Supabase cloud.
             </p>
           </div>
 
@@ -68,7 +108,7 @@ export default function Dashboard() {
               <Trophy className="w-4 h-4 text-amber-400" />
             </div>
             <p className="text-2xl font-black text-white">{rating}</p>
-            <p className="text-[11px] text-slate-500 mt-1">Baseline: 1000</p>
+            <p className="text-[11px] text-slate-500 mt-1">K-factor 32 Pairwise</p>
           </div>
 
           {/* Wins */}
@@ -78,7 +118,7 @@ export default function Dashboard() {
               <CheckCircle2 className="w-4 h-4 text-emerald-400" />
             </div>
             <p className="text-2xl font-black text-emerald-400">{wins}</p>
-            <p className="text-[11px] text-slate-500 mt-1">First-place finishes</p>
+            <p className="text-[11px] text-slate-500 mt-1">1st place match finishes</p>
           </div>
 
           {/* Losses */}
@@ -98,7 +138,7 @@ export default function Dashboard() {
               <Award className="w-4 h-4 text-indigo-400" />
             </div>
             <p className="text-2xl font-black text-white">{winRate}%</p>
-            <p className="text-[11px] text-slate-500 mt-1">{totalMatches} total duels</p>
+            <p className="text-[11px] text-slate-500 mt-1">{totalMatches} total matches</p>
           </div>
         </div>
 
@@ -110,33 +150,48 @@ export default function Dashboard() {
               <Award className="w-4 h-4 text-indigo-400" /> Badges & Achievements
             </h3>
             <div className="space-y-3">
-              <div className="p-3 bg-slate-950/70 border border-slate-800/80 rounded-xl flex items-center gap-3">
-                <div className="p-2 bg-indigo-500/10 text-indigo-400 rounded-lg">
-                  <Flame className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold text-white">First Duel</h4>
-                  <p className="text-[11px] text-slate-400">Complete your first match in CodeDuel</p>
-                </div>
-              </div>
-
-              <div className="p-3 bg-slate-950/70 border border-slate-800/80 rounded-xl flex items-center gap-3 opacity-60">
-                <div className="p-2 bg-slate-800 text-slate-400 rounded-lg">
+              {/* Badge 1 */}
+              <div className={`p-3 rounded-xl border flex items-center gap-3 transition-colors ${
+                hasBadge('First Win') || wins > 0
+                  ? 'bg-amber-950/20 border-amber-800/60 text-white'
+                  : 'bg-slate-950/70 border-slate-800/80 opacity-50'
+              }`}>
+                <div className={`p-2 rounded-lg ${hasBadge('First Win') || wins > 0 ? 'bg-amber-500/20 text-amber-400' : 'bg-slate-800 text-slate-500'}`}>
                   <Trophy className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-slate-300">5-Win Streak</h4>
-                  <p className="text-[11px] text-slate-500">Win 5 consecutive live matches</p>
+                  <h4 className="text-xs font-bold">First Win</h4>
+                  <p className="text-[11px] text-slate-400">Claim 1st place in a live competitive match</p>
                 </div>
               </div>
 
-              <div className="p-3 bg-slate-950/70 border border-slate-800/80 rounded-xl flex items-center gap-3 opacity-60">
-                <div className="p-2 bg-slate-800 text-slate-400 rounded-lg">
-                  <Code className="w-4 h-4" />
+              {/* Badge 2 */}
+              <div className={`p-3 rounded-xl border flex items-center gap-3 transition-colors ${
+                hasBadge('Speed Demon')
+                  ? 'bg-indigo-950/20 border-indigo-800/60 text-white'
+                  : 'bg-slate-950/70 border-slate-800/80 opacity-50'
+              }`}>
+                <div className={`p-2 rounded-lg ${hasBadge('Speed Demon') ? 'bg-indigo-500/20 text-indigo-400' : 'bg-slate-800 text-slate-500'}`}>
+                  <Clock className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-slate-300">Speed Demon</h4>
-                  <p className="text-[11px] text-slate-500">Solve all test cases under 3 minutes</p>
+                  <h4 className="text-xs font-bold">Speed Demon</h4>
+                  <p className="text-[11px] text-slate-400">Solve all test cases under 3 minutes</p>
+                </div>
+              </div>
+
+              {/* Badge 3 */}
+              <div className={`p-3 rounded-xl border flex items-center gap-3 transition-colors ${
+                hasBadge('Efficiency Master')
+                  ? 'bg-emerald-950/20 border-emerald-800/60 text-white'
+                  : 'bg-slate-950/70 border-slate-800/80 opacity-50'
+              }`}>
+                <div className={`p-2 rounded-lg ${hasBadge('Efficiency Master') ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800 text-slate-500'}`}>
+                  <Cpu className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold">Efficiency Master</h4>
+                  <p className="text-[11px] text-slate-400">Score below 20 on the hidden benchmark</p>
                 </div>
               </div>
             </div>
@@ -148,17 +203,60 @@ export default function Dashboard() {
               <h3 className="text-sm font-bold text-white mb-4 flex items-center gap-2">
                 <Code className="w-4 h-4 text-indigo-400" /> Recent Submission Logs
               </h3>
-              <div className="text-center py-12 border border-dashed border-slate-800 rounded-xl bg-slate-950/40">
-                <Code className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-                <p className="text-xs font-semibold text-slate-300">No match submissions yet</p>
-                <p className="text-[11px] text-slate-500 mt-1 max-w-sm mx-auto">
-                  When you participate in matches, your verdict, language, execution time, and efficiency scores will be logged here.
-                </p>
-              </div>
+
+              {loadingHistory ? (
+                <div className="py-12 text-center text-slate-500 text-xs">
+                  Loading match history...
+                </div>
+              ) : submissions.length === 0 ? (
+                <div className="text-center py-12 border border-dashed border-slate-800 rounded-xl bg-slate-950/40">
+                  <Code className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+                  <p className="text-xs font-semibold text-slate-300">No match submissions yet</p>
+                  <p className="text-[11px] text-slate-500 mt-1 max-w-sm mx-auto">
+                    When you participate in matches, your verdict, language, execution time, and efficiency scores will be logged here.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {submissions.map((sub) => (
+                    <div
+                      key={sub.id}
+                      className="p-3 bg-slate-950/80 border border-slate-800/90 rounded-xl flex items-center justify-between text-xs"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className={`px-2 py-0.5 rounded font-mono font-bold text-[10px] ${
+                          sub.verdict === 'Accepted'
+                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                            : 'bg-red-500/10 text-red-400 border border-red-500/30'
+                        }`}>
+                          {sub.verdict}
+                        </span>
+                        <div>
+                          <span className="font-bold text-white block">
+                            {sub.questions?.title || 'Coding Duel'}
+                          </span>
+                          <span className="text-[10px] text-slate-500 font-mono">
+                            Language: <span className="uppercase text-slate-300">{sub.language}</span> • {new Date(sub.submitted_at).toLocaleDateString()}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-right font-mono text-[11px]">
+                        <span className="text-emerald-400 font-bold block">
+                          {sub.tests_passed}/{sub.total_tests} Tests
+                        </span>
+                        <span className="text-indigo-400 text-[10px]">
+                          Eff: {sub.efficiency_score}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div className="pt-4 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
-              <span>Account ID: <code className="text-slate-500">{user?.id?.slice(0, 8)}...</code></span>
+            <div className="pt-4 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 mt-4">
+              <span>Account: <code className="text-slate-500">{user?.id?.slice(0, 8)}...</code></span>
               <span className="font-mono text-emerald-400">Cloud Sync: Active</span>
             </div>
           </div>
