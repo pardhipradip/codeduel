@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS public.notifications (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID REFERENCES public.users(id) ON DELETE CASCADE NOT NULL,
     sender_id UUID REFERENCES public.users(id) ON DELETE CASCADE,
-    type TEXT CHECK (type IN ('friend_request', 'friend_accepted', 'rematch_invite', 'match_win')) NOT NULL,
+    type TEXT NOT NULL,
     message TEXT NOT NULL,
     status TEXT CHECK (status IN ('unread', 'read')) DEFAULT 'unread' NOT NULL,
     data JSONB DEFAULT '{}'::jsonb,

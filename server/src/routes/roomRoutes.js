@@ -58,17 +58,32 @@ router.get('/public', requireAuth, async (req, res) => {
   try {
     const { data: rooms, error } = await supabaseAdmin
       .from('rooms')
-      .select('id, code, language, max_players, criteria, status, duration_min, anti_cheat, created_at, host:users!rooms_host_id_fkey(username, rating)')
+      .select('id, code, language, max_players, criteria, status, duration_min, started_at, anti_cheat, created_at, host:users!rooms_host_id_fkey(username, rating)')
       .eq('is_public', true)
       .in('status', ['waiting', 'live'])
       .order('created_at', { ascending: false })
-      .limit(20);
+      .limit(30);
 
     if (error) throw error;
 
+    // Filter out expired matches or ended matches
+    const activeRooms = [];
+    for (const room of (rooms || [])) {
+      if (room.status === 'live' && room.started_at) {
+        const start = new Date(room.started_at).getTime();
+        const durationMs = (room.duration_min || 30) * 60 * 1000;
+        if (Date.now() > start + durationMs) {
+          // Auto-mark expired room as finished in DB so it doesn't linger
+          await supabaseAdmin.from('rooms').update({ status: 'finished' }).eq('id', room.id);
+          continue;
+        }
+      }
+      activeRooms.push(room);
+    }
+
     // Fetch player counts
     const roomsWithCounts = await Promise.all(
-      (rooms || []).map(async (room) => {
+      activeRooms.map(async (room) => {
         const { count } = await supabaseAdmin
           .from('room_members')
           .select('user_id', { count: 'exact', head: true })

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { 
   Users, 
   Crown, 
@@ -12,14 +12,19 @@ import {
   LogOut, 
   Eye, 
   Loader2,
-  AlertCircle
+  AlertCircle,
+  Swords
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabaseClient';
+import CountdownModal from '../components/CountdownModal';
 
 export default function WaitingRoom() {
   const { code } = useParams();
+  const [searchParams] = useSearchParams();
+  const duelTarget = searchParams.get('duelTarget');
+
   const { user } = useAuth();
   const navigate = useNavigate();
 
@@ -28,6 +33,11 @@ export default function WaitingRoom() {
   const [copied, setCopied] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // Duel notification & countdown state
+  const [countdownActive, setCountdownActive] = useState(false);
+  const [countdownOpponent, setCountdownOpponent] = useState(duelTarget || 'Opponent');
+  const [duelRejectMessage, setDuelRejectMessage] = useState('');
 
   // Fetch room details
   const fetchRoom = async () => {
@@ -71,6 +81,13 @@ export default function WaitingRoom() {
           fetchRoom();
         }
       )
+      .on('broadcast', { event: 'duel_countdown' }, (event) => {
+        setCountdownOpponent(event.payload?.opponentName || duelTarget || 'Opponent');
+        setCountdownActive(true);
+      })
+      .on('broadcast', { event: 'duel_rejected' }, (event) => {
+        setDuelRejectMessage(`${event.payload?.responderName || duelTarget || 'Opponent'} has rejected the request for duel`);
+      })
       .subscribe();
 
     // Periodic poll fallback every 3 seconds
@@ -126,6 +143,12 @@ export default function WaitingRoom() {
     } finally {
       setActionLoading(false);
     }
+  };
+
+  // When 5-second countdown finishes, enter Arena
+  const handleCountdownFinish = () => {
+    setCountdownActive(false);
+    navigate(`/arena/${room?.code || code}`);
   };
 
   if (loading) {
@@ -200,6 +223,47 @@ export default function WaitingRoom() {
             </button>
           </div>
         </div>
+
+        {/* 5-second synced duel countdown modal */}
+        <CountdownModal
+          active={countdownActive}
+          onFinish={handleCountdownFinish}
+          opponentName={countdownOpponent}
+        />
+
+        {/* Duel Invitation Status Banner */}
+        {duelTarget && !duelRejectMessage && !countdownActive && (
+          <div className="bg-gradient-to-r from-indigo-950/60 to-purple-950/40 border border-indigo-500/40 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center shrink-0">
+                <Swords className="w-5 h-5 text-indigo-400 animate-pulse" />
+              </div>
+              <div>
+                <h4 className="text-sm font-bold text-white">1v1 Duel Challenge Dispatched</h4>
+                <p className="text-xs text-slate-400">
+                  Challenge sent to <strong className="text-indigo-300">{duelTarget}</strong>. A 5-second synced countdown will launch the moment they accept!
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-xs font-mono text-indigo-400 self-start sm:self-auto bg-slate-950/50 px-3 py-1.5 rounded-lg border border-slate-800">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Awaiting Acceptance
+            </div>
+          </div>
+        )}
+
+        {/* Duel Rejection Alert */}
+        {duelRejectMessage && (
+          <div className="bg-red-950/40 border border-red-800/80 p-5 rounded-2xl text-center space-y-3 animate-in zoom-in-95 shadow-xl">
+            <AlertCircle className="w-8 h-8 text-red-400 mx-auto" />
+            <h4 className="text-sm font-bold text-white">{duelRejectMessage}</h4>
+            <p className="text-xs text-slate-400">Your duel challenge was declined. You can invite another friend or return to the lobby.</p>
+            <div className="flex justify-center gap-3 pt-1">
+              <Link to="/lobby" className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-semibold">
+                Return to Lobby
+              </Link>
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="p-3 bg-red-950/40 border border-red-800 text-red-300 rounded-xl text-xs">

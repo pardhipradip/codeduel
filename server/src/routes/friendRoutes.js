@@ -207,4 +207,138 @@ router.post('/notifications/:id/read', requireAuth, async (req, res) => {
   }
 });
 
+// POST /api/friends/duel-invite - Challenge friend to 1v1 duel
+router.post('/duel-invite', requireAuth, async (req, res) => {
+  try {
+    const challengerId = req.user.id;
+    const { targetUserId, roomId, roomCode } = req.body;
+
+    if (!targetUserId || !roomCode) {
+      return res.status(400).json({ error: 'Target user and room code are required.' });
+    }
+
+    // Get challenger's username
+    const { data: challenger } = await supabaseAdmin
+      .from('users')
+      .select('username')
+      .eq('id', challengerId)
+      .single();
+
+    const challengerName = challenger?.username || 'Your friend';
+
+    // Insert notification
+    const { data: notif, error } = await supabaseAdmin
+      .from('notifications')
+      .insert([{
+        user_id: targetUserId,
+        sender_id: challengerId,
+        type: 'rematch_invite',
+        message: `${challengerName} has challenged you to a 1v1 Duel!`,
+        data: {
+          subType: 'duel_invite',
+          roomId,
+          roomCode,
+          challengerId,
+          challengerName
+        }
+      }])
+      .select('*')
+      .single();
+
+    if (error) throw error;
+
+    return res.status(201).json({ success: true, notification: notif });
+  } catch (err) {
+    console.error('[POST /api/friends/duel-invite] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// POST /api/friends/duel-respond - Accept or reject duel challenge
+router.post('/duel-respond', requireAuth, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { notificationId, action } = req.body; // 'accept' | 'reject'
+
+    // Fetch notification
+    const { data: notif, error: nErr } = await supabaseAdmin
+      .from('notifications')
+      .select('*')
+      .eq('id', notificationId)
+      .eq('user_id', userId)
+      .single();
+
+    if (nErr || !notif) {
+      throw new Error('Notification not found.');
+    }
+
+    // Mark as read
+    await supabaseAdmin
+      .from('notifications')
+      .update({ status: 'read' })
+      .eq('id', notificationId);
+
+    const { roomCode, roomId, challengerId } = notif.data || {};
+
+    // Get current user username
+    const { data: responder } = await supabaseAdmin
+      .from('users')
+      .select('username')
+      .eq('id', userId)
+      .single();
+
+    const responderName = responder?.username || 'Your friend';
+
+    if (action === 'reject') {
+      // Notify challenger that request was rejected
+      await supabaseAdmin
+        .from('notifications')
+        .insert([{
+          user_id: challengerId,
+          sender_id: userId,
+          type: 'rematch_invite',
+          message: `${responderName} has rejected the request for duel`,
+          data: { subType: 'duel_rejected', roomCode }
+        }]);
+
+      return res.status(200).json({ success: true, action: 'reject' });
+    }
+
+    // If accept: add user to room as player
+    if (action === 'accept') {
+      // Add or update room_members
+      const { data: existing } = await supabaseAdmin
+        .from('room_members')
+        .select('*')
+        .eq('room_id', roomId)
+        .eq('user_id', userId)
+        .single();
+
+      if (!existing) {
+        await supabaseAdmin
+          .from('room_members')
+          .insert([{
+            room_id: roomId,
+            user_id: userId,
+            role: 'player',
+            ready: true
+          }]);
+      } else {
+        await supabaseAdmin
+          .from('room_members')
+          .update({ ready: true })
+          .eq('room_id', roomId)
+          .eq('user_id', userId);
+      }
+
+      return res.status(200).json({ success: true, action: 'accept', roomCode });
+    }
+
+    return res.status(400).json({ error: 'Invalid action.' });
+  } catch (err) {
+    console.error('[POST /api/friends/duel-respond] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
 module.exports = router;

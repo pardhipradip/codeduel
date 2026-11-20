@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { 
   Swords, 
   ShieldAlert, 
@@ -10,12 +10,16 @@ import {
   Trophy, 
   ArrowLeft,
   Loader2,
-  Check
+  Check,
+  UserCheck
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 
 export default function CreateRoom() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const friendId = searchParams.get('friendId');
+  const friendName = searchParams.get('friendName');
 
   // Questions from database
   const [questions, setQuestions] = useState([]);
@@ -24,9 +28,9 @@ export default function CreateRoom() {
   // Form states
   const [selectedQuestionId, setSelectedQuestionId] = useState('');
   const [language, setLanguage] = useState('any');
-  const [maxPlayers, setMaxPlayers] = useState(4);
+  const [maxPlayers, setMaxPlayers] = useState(friendId ? 2 : 4);
   const [durationMin, setDurationMin] = useState(30);
-  const [isPublic, setIsPublic] = useState(true);
+  const [isPublic, setIsPublic] = useState(friendId ? false : true);
   const [criteria, setCriteria] = useState(['tests', 'efficiency', 'time']);
 
   // Anti-cheat settings
@@ -84,7 +88,20 @@ export default function CreateRoom() {
         body: JSON.stringify(payload)
       });
 
-      navigate(`/room/${res.room.code}`);
+      // If this was an invite to a friend, send the duel challenge notification
+      if (friendId) {
+        await apiRequest('/api/friends/duel-invite', {
+          method: 'POST',
+          body: JSON.stringify({
+            targetUserId: friendId,
+            roomId: res.room.id,
+            roomCode: res.room.code
+          })
+        });
+        navigate(`/room/${res.room.code}?duelTarget=${encodeURIComponent(friendName)}`);
+      } else {
+        navigate(`/room/${res.room.code}`);
+      }
     } catch (err) {
       console.error('Failed to create room:', err);
       setError(err.message || 'Could not create room.');
@@ -109,10 +126,12 @@ export default function CreateRoom() {
         <div className="border-b border-slate-800 pb-4">
           <h1 className="text-2xl font-black text-white flex items-center gap-2.5">
             <Settings className="w-6 h-6 text-indigo-400" />
-            Create Match Room
+            {friendName ? `1v1 Duel Challenge vs ${friendName}` : 'Create Match Room'}
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Configure rules, problem sets, duration, and anti-cheat enforcement for your duel.
+            {friendName 
+              ? `Configure match settings for your direct duel against ${friendName}.`
+              : 'Configure rules, problem sets, duration, and anti-cheat enforcement for your duel.'}
           </p>
         </div>
 
@@ -169,18 +188,24 @@ export default function CreateRoom() {
               <label className="block text-xs font-bold text-slate-200 mb-1.5 flex items-center gap-1">
                 <Users className="w-3.5 h-3.5 text-indigo-400" /> Max Players
               </label>
-              <select
-                value={maxPlayers}
-                onChange={(e) => setMaxPlayers(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 px-3 text-xs text-white focus:outline-none focus:border-indigo-500"
-              >
-                <option value="2">2 Players (1v1 Duel)</option>
-                <option value="3">3 Players</option>
-                <option value="4">4 Players</option>
-                <option value="6">6 Players</option>
-                <option value="8">8 Players</option>
-                <option value="10">10 Players (Classroom Battle)</option>
-              </select>
+              {friendId ? (
+                <div className="w-full bg-slate-950/80 border border-indigo-900/50 rounded-xl py-2.5 px-3 text-xs text-indigo-300 font-bold flex items-center gap-2">
+                  <UserCheck className="w-4 h-4 text-emerald-400" /> 2 Players (Fixed for 1v1 Duel)
+                </div>
+              ) : (
+                <select
+                  value={maxPlayers}
+                  onChange={(e) => setMaxPlayers(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 px-3 text-xs text-white focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="2">2 Players (1v1 Duel)</option>
+                  <option value="3">3 Players</option>
+                  <option value="4">4 Players</option>
+                  <option value="6">6 Players</option>
+                  <option value="8">8 Players</option>
+                  <option value="10">10 Players (Classroom Battle)</option>
+                </select>
+              )}
             </div>
 
             <div>
@@ -339,6 +364,10 @@ export default function CreateRoom() {
           >
             {submitting ? (
               <Loader2 className="w-4 h-4 animate-spin" />
+            ) : friendName ? (
+              <>
+                <Swords className="w-4 h-4" /> Send Duel Challenge to {friendName}
+              </>
             ) : (
               <>
                 <Swords className="w-4 h-4" /> Create Room & Enter Waiting Room
