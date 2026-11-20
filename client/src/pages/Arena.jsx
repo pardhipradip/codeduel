@@ -113,6 +113,19 @@ export default function Arena() {
   });
   const [rematching, setRematching] = useState(false);
 
+  // Anti-Cheat Engine State
+  const [violationCount, setViolationCount] = useState(0);
+  const [disqualified, setDisqualified] = useState(false);
+  const [disqualifiedModalClosed, setDisqualifiedModalClosed] = useState(false);
+  const [antiCheatWarning, setAntiCheatWarning] = useState({
+    show: false,
+    message: '',
+    strikeCount: 0,
+    maxViolations: 3
+  });
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const lastViolationTimeRef = useRef(0);
+
   // Debounced snapshot broadcaster ref
   const broadcastTimeoutRef = useRef(null);
 
@@ -135,6 +148,15 @@ export default function Arena() {
       // Fetch leaderboard
       const lbData = await apiRequest(`/api/rooms/${data.room.id}/leaderboard`);
       setLeaderboard(lbData.leaderboard || []);
+
+      // Check current user member status (disqualification / violation count)
+      const myMember = data.room.members?.find(m => m.userId === user?.id);
+      if (myMember?.disqualified) {
+        setDisqualified(true);
+      }
+      if (myMember?.violationCount) {
+        setViolationCount(myMember.violationCount);
+      }
 
       // If spectator, default to watching the first player
       const players = data.room.members?.filter(m => m.role === 'player') || [];
@@ -215,6 +237,27 @@ export default function Arena() {
           navigate(`/room/${payload.newRoomCode}`);
         }
       })
+      .on('broadcast', { event: 'violation_alert' }, ({ payload }) => {
+        setRecentNotification(`⚠️ Strike #${payload.strikeCount}/${payload.maxViolations} on ${payload.username} (${payload.type})`);
+        setTimeout(() => setRecentNotification(''), 4500);
+        if (room?.id) {
+          apiRequest(`/api/rooms/${room.id}/leaderboard`).then(res => {
+            setLeaderboard(res.leaderboard || []);
+          });
+        }
+      })
+      .on('broadcast', { event: 'player_disqualified' }, ({ payload }) => {
+        setRecentNotification(`🚫 ${payload.username} has been DISQUALIFIED for anti-cheat violations!`);
+        setTimeout(() => setRecentNotification(''), 5500);
+        if (payload.userId === user?.id) {
+          setDisqualified(true);
+        }
+        if (room?.id) {
+          apiRequest(`/api/rooms/${room.id}/leaderboard`).then(res => {
+            setLeaderboard(res.leaderboard || []);
+          });
+        }
+      })
       .subscribe();
 
     // Private code watching channel (For host and spectators)
@@ -241,6 +284,145 @@ export default function Arena() {
   const isPlayer = currentMember?.role === 'player';
   const isSpectator = currentMember?.role === 'spectator';
   const isHost = room?.host_id === user?.id;
+
+  // 4b. Anti-Cheat Engine Violation Reporter
+  const reportViolation = async (type, durationMs = 0) => {
+    if (!room?.anti_cheat || !isPlayer || matchEnded || disqualified) return;
+
+    // Debounce to prevent flooding multiple events within 2 seconds
+    const now = Date.now();
+    if (now - lastViolationTimeRef.current < 2000) return;
+    lastViolationTimeRef.current = now;
+
+    try {
+      const res = await apiRequest(`/api/rooms/${room.id}/violation`, {
+        method: 'POST',
+        body: JSON.stringify({ type, durationMs })
+      });
+
+      if (res.antiCheatDisabled) return;
+
+      setViolationCount(res.violationCount);
+
+      const typeLabels = {
+        tab_hidden: 'Tab Switch / Backgrounding',
+        window_blur: 'Window Focus Lost',
+        fullscreen_exit: 'Fullscreen Exited',
+        paste: 'Clipboard Paste Blocked',
+        copy: 'Clipboard Copy Attempt'
+      };
+
+      const label = typeLabels[type] || 'Anti-Cheat Violation';
+
+      if (res.disqualified) {
+        setDisqualified(true);
+        supabase.channel(`room:${code}`).send({
+          type: 'broadcast',
+          event: 'player_disqualified',
+          payload: {
+            userId: user.id,
+            username: currentMember?.username || 'Contestant',
+            reason: 'Exceeded maximum anti-cheat strikes'
+          }
+        });
+      } else {
+        setAntiCheatWarning({
+          show: true,
+          message: `${label} detected! Strike ${res.violationCount} of ${res.maxViolations}.`,
+          strikeCount: res.violationCount,
+          maxViolations: res.maxViolations
+        });
+        setTimeout(() => {
+          setAntiCheatWarning(prev => ({ ...prev, show: false }));
+        }, 5000);
+
+        supabase.channel(`room:${code}`).send({
+          type: 'broadcast',
+          event: 'violation_alert',
+          payload: {
+            userId: user.id,
+            username: currentMember?.username || 'Contestant',
+            type,
+            strikeCount: res.violationCount,
+            maxViolations: res.maxViolations
+          }
+        });
+      }
+
+      // Refresh live standings
+      if (room?.id) {
+        apiRequest(`/api/rooms/${room.id}/leaderboard`).then(res => {
+          setLeaderboard(res.leaderboard || []);
+        });
+      }
+    } catch (err) {
+      console.error('Failed to record violation:', err);
+    }
+  };
+
+  // Fullscreen toggle helper
+  const handleEnterFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        setIsFullscreen(true);
+      }
+    } catch (err) {
+      console.warn('Fullscreen request denied:', err);
+    }
+  };
+
+  // Anti-Cheat Event Listeners (Tab visibility, Window blur, Fullscreen exit)
+  useEffect(() => {
+    if (!room?.anti_cheat || !isPlayer || matchEnded || disqualified) return;
+
+    // 1. Tab visibility listener
+    let hiddenStart = null;
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        hiddenStart = Date.now();
+      } else if (hiddenStart) {
+        const duration = Date.now() - hiddenStart;
+        hiddenStart = null;
+        if (duration > 400) {
+          reportViolation('tab_hidden', duration);
+        }
+      }
+    };
+
+    // 2. Window blur listener (with 600ms grace period)
+    let blurTimer = null;
+    const handleBlur = () => {
+      blurTimer = setTimeout(() => {
+        reportViolation('window_blur', 600);
+      }, 600);
+    };
+    const handleFocus = () => {
+      if (blurTimer) clearTimeout(blurTimer);
+    };
+
+    // 3. Fullscreen exit listener
+    const handleFullscreenChange = () => {
+      const isFull = !!document.fullscreenElement;
+      setIsFullscreen(isFull);
+      if (room.require_fullscreen && !isFull) {
+        reportViolation('fullscreen_exit', 0);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      if (blurTimer) clearTimeout(blurTimer);
+    };
+  }, [room, isPlayer, matchEnded, disqualified]);
 
   const handleCodeChange = (newCode) => {
     setSourceCode(newCode || '');
@@ -494,12 +676,89 @@ export default function Arena() {
             </button>
           )}
 
+          {/* Strike Counter Pill */}
+          {room?.anti_cheat && isPlayer && (
+            <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border flex items-center gap-1 font-bold ${
+              violationCount > 0 
+                ? 'bg-red-950/60 text-red-400 border-red-800 animate-pulse'
+                : 'bg-slate-900 text-slate-400 border-slate-800'
+            }`}>
+              <ShieldAlert className="w-3 h-3 text-red-400" /> Strikes: {violationCount}/{room?.max_violations || 3}
+            </span>
+          )}
+
           {/* Role Pill */}
           <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/30">
             {isSpectator ? 'Spectator' : isHost ? 'Host' : 'Duelist'}
           </span>
         </div>
       </header>
+
+      {/* Mandatory Fullscreen Banner */}
+      {room?.require_fullscreen && !isFullscreen && isPlayer && !matchEnded && !disqualified && (
+        <div className="bg-gradient-to-r from-red-950/90 to-slate-900 border-b border-red-800/80 px-6 py-2.5 flex items-center justify-between text-xs animate-in slide-in-from-top duration-200">
+          <div className="flex items-center gap-2 text-red-300 font-semibold">
+            <ShieldAlert className="w-4 h-4 text-red-400 animate-pulse" />
+            <span>Anti-Cheat Policy: Fullscreen is required for this match.</span>
+          </div>
+          <button
+            onClick={handleEnterFullscreen}
+            className="px-3.5 py-1 bg-red-600 hover:bg-red-500 text-white font-bold rounded-lg text-xs transition-all shadow-md shadow-red-600/30"
+          >
+            Enter Fullscreen Now
+          </button>
+        </div>
+      )}
+
+      {/* Floating Anti-Cheat Warning Toast */}
+      {antiCheatWarning.show && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[110] bg-red-950/95 border-2 border-red-500 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-4 animate-in slide-in-from-top duration-300 max-w-lg backdrop-blur-md">
+          <div className="w-10 h-10 rounded-xl bg-red-600/30 border border-red-500/50 flex items-center justify-center shrink-0">
+            <ShieldAlert className="w-6 h-6 text-red-400 animate-bounce" />
+          </div>
+          <div className="flex-1">
+            <div className="text-xs font-bold text-red-200 uppercase tracking-wider flex items-center justify-between">
+              <span>Anti-Cheat Strike Alert</span>
+              <span className="font-mono text-amber-300 font-black">
+                Strike {antiCheatWarning.strikeCount} / {antiCheatWarning.maxViolations}
+              </span>
+            </div>
+            <p className="text-xs text-slate-300 mt-0.5">{antiCheatWarning.message}</p>
+          </div>
+          <button onClick={() => setAntiCheatWarning(prev => ({ ...prev, show: false }))} className="text-slate-400 hover:text-white text-xs font-bold px-1">✕</button>
+        </div>
+      )}
+
+      {/* Disqualification Modal */}
+      {disqualified && !disqualifiedModalClosed && (
+        <div className="fixed inset-0 bg-slate-950/90 backdrop-blur-md z-[120] flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-slate-900 border-2 border-red-600 p-8 rounded-3xl max-w-md text-center space-y-5 shadow-2xl">
+            <div className="w-16 h-16 rounded-2xl bg-red-600/20 border border-red-500/40 flex items-center justify-center mx-auto">
+              <ShieldAlert className="w-8 h-8 text-red-400 animate-pulse" />
+            </div>
+            <div>
+              <h2 className="text-xl font-black text-white">Disqualified from Match</h2>
+              <p className="text-xs text-slate-400 mt-2 leading-relaxed">
+                You have exceeded the maximum allowed anti-cheat infractions ({room?.max_violations || 3}). Your solution editor has been locked.
+              </p>
+            </div>
+            <div className="pt-2 flex flex-col gap-2">
+              <button
+                onClick={() => setDisqualifiedModalClosed(true)}
+                className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold transition-colors"
+              >
+                Watch as Spectator
+              </button>
+              <Link
+                to="/lobby"
+                className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-colors"
+              >
+                Exit to Lobby
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Arena Workspace */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden relative">
@@ -578,13 +837,30 @@ export default function Arena() {
           </div>
 
           {/* Monaco Editor Component */}
-          <div className="flex-1 min-h-[300px] border-b border-slate-800">
+          <div 
+            className="flex-1 min-h-[300px] border-b border-slate-800 relative"
+            onPaste={(e) => {
+              if (room?.block_paste && isPlayer && !matchEnded && !disqualified) {
+                e.preventDefault();
+                reportViolation('paste', 0);
+              }
+            }}
+            onKeyDownCapture={(e) => {
+              if (room?.block_paste && isPlayer && !matchEnded && !disqualified) {
+                if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  reportViolation('paste', 0);
+                }
+              }
+            }}
+          >
             <Editor
               height="100%"
               language={language === 'c' || language === 'cpp' ? 'cpp' : 'python'}
               value={
-                isSpectator 
-                  ? spectatorCodeMap[spectatingUserId] || '# Waiting for contestant code snapshot...'
+                isSpectator || (disqualified && disqualifiedModalClosed)
+                  ? spectatorCodeMap[spectatingUserId] || '# Watching match...'
                   : sourceCode
               }
               onChange={handleCodeChange}
@@ -593,7 +869,7 @@ export default function Arena() {
                 fontSize: 13,
                 fontFamily: 'Fira Code, Menlo, Monaco, monospace',
                 minimap: { enabled: false },
-                readOnly: isSpectator || matchEnded,
+                readOnly: isSpectator || matchEnded || disqualified,
                 automaticLayout: true
               }}
             />
@@ -603,13 +879,17 @@ export default function Arena() {
           {!isSpectator && (
             <div className="bg-slate-900 px-4 py-2.5 flex items-center justify-between">
               <span className="text-xs font-mono text-slate-500">
-                {matchEnded ? 'Submissions locked: Match Ended' : 'Live Sandboxed Compilation'}
+                {disqualified
+                  ? 'Locked: Disqualified due to anti-cheat strikes'
+                  : matchEnded
+                  ? 'Submissions locked: Match Ended'
+                  : 'Live Sandboxed Compilation'}
               </span>
 
               <div className="flex items-center gap-3">
                 <button
                   onClick={handleRunSample}
-                  disabled={running || submitting || matchEnded}
+                  disabled={running || submitting || matchEnded || disqualified}
                   className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-semibold rounded-lg border border-slate-700 transition-colors flex items-center gap-1.5"
                 >
                   {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 text-indigo-400" />}
@@ -618,7 +898,7 @@ export default function Arena() {
 
                 <button
                   onClick={handleSubmitSolution}
-                  disabled={running || submitting || matchEnded}
+                  disabled={running || submitting || matchEnded || disqualified}
                   className="px-5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold rounded-lg shadow-md shadow-emerald-600/30 transition-colors flex items-center gap-1.5"
                 >
                   {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}

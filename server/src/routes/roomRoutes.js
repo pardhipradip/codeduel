@@ -13,7 +13,8 @@ const {
   startMatch,
   endMatch,
   kickPlayer,
-  getLiveLeaderboard
+  getLiveLeaderboard,
+  recordViolation
 } = require('../services/roomService');
 const { finalizeMatch, getRoomResults } = require('../services/rankingService');
 const { supabaseAdmin } = require('../lib/supabaseAdmin');
@@ -205,6 +206,28 @@ router.get('/:code/results', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[GET /api/rooms/:code/results] Error:', err.message);
     return res.status(404).json({ error: err.message });
+  }
+});
+
+// POST /api/rooms/:id/violation - Record player anti-cheat infraction
+router.post('/:id/violation', requireAuth, async (req, res) => {
+  try {
+    const { type, durationMs } = req.body;
+    if (!type) {
+      return res.status(400).json({ error: 'Violation type is required.' });
+    }
+
+    const result = await recordViolation({
+      roomId: req.params.id,
+      userId: req.user.id,
+      type,
+      durationMs: durationMs || 0
+    });
+
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error('[POST /api/rooms/:id/violation] Error:', err.message);
+    return res.status(400).json({ error: err.message });
   }
 });
 

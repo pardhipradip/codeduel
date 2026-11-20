@@ -418,6 +418,77 @@ async function getLiveLeaderboard(roomId) {
   }));
 }
 
+/**
+ * Record an anti-cheat violation for a player in a room
+ */
+async function recordViolation({ roomId, userId, type, durationMs = 0 }) {
+  // 1. Fetch room details
+  const { data: room, error: rErr } = await supabaseAdmin
+    .from('rooms')
+    .select('id, code, anti_cheat, max_violations, violation_action, penalty_seconds')
+    .eq('id', roomId)
+    .single();
+
+  if (rErr || !room) {
+    throw new Error('Room not found.');
+  }
+
+  // If anti-cheat is disabled for this room, do not record
+  if (!room.anti_cheat) {
+    return { success: true, antiCheatDisabled: true };
+  }
+
+  // 2. Insert into violations table
+  const { error: vErr } = await supabaseAdmin
+    .from('violations')
+    .insert([{
+      room_id: roomId,
+      user_id: userId,
+      type,
+      duration_ms: Math.round(durationMs)
+    }]);
+
+  if (vErr) {
+    console.error('[recordViolation] Error inserting violation:', vErr.message);
+  }
+
+  // 3. Fetch member record
+  const { data: member } = await supabaseAdmin
+    .from('room_members')
+    .select('violation_count, disqualified, role')
+    .eq('room_id', roomId)
+    .eq('user_id', userId)
+    .single();
+
+  if (!member) {
+    throw new Error('Player is not a member of this room.');
+  }
+
+  const currentCount = (member.violation_count || 0) + 1;
+  const maxAllowed = room.max_violations || 3;
+  const isDisqualified = currentCount >= maxAllowed && room.violation_action === 'disqualify';
+
+  // 4. Update member's violation count & status
+  await supabaseAdmin
+    .from('room_members')
+    .update({
+      violation_count: currentCount,
+      disqualified: isDisqualified || member.disqualified
+    })
+    .eq('room_id', roomId)
+    .eq('user_id', userId);
+
+  return {
+    success: true,
+    roomCode: room.code,
+    violationCount: currentCount,
+    maxViolations: maxAllowed,
+    disqualified: isDisqualified || member.disqualified,
+    action: room.violation_action,
+    penaltySeconds: room.penalty_seconds || 60
+  };
+}
+
 module.exports = {
   createRoom,
   joinRoom,
@@ -426,5 +497,6 @@ module.exports = {
   startMatch,
   endMatch,
   kickPlayer,
-  getLiveLeaderboard
+  getLiveLeaderboard,
+  recordViolation
 };
