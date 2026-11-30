@@ -11,6 +11,22 @@ const router = express.Router();
 const { requireAuth } = require('../middleware/auth');
 const { runRateLimiter, submitRateLimiter } = require('../middleware/rateLimiter');
 const { runSample, submitSolution } = require('../services/submissionService');
+const { executeCode } = require('../services/judge0Service');
+
+// POST /api/run-custom - Run arbitrary code in Practice Playground (no exam questions)
+router.post('/run-custom', requireAuth, runRateLimiter, async (req, res) => {
+  try {
+    const { sourceCode, language, stdin = '' } = req.body;
+    if (!sourceCode || !language) {
+      return res.status(400).json({ error: 'sourceCode and language are required.' });
+    }
+    const result = await executeCode({ sourceCode, language, stdin });
+    return res.status(200).json(result);
+  } catch (error) {
+    console.error('[POST /api/run-custom] Error:', error.message);
+    return res.status(500).json({ error: error.message || 'Execution error.' });
+  }
+});
 
 // POST /api/run - Run sample tests only
 router.post('/run', requireAuth, runRateLimiter, async (req, res) => {

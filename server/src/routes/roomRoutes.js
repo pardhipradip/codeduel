@@ -17,7 +17,9 @@ const {
   recordViolation,
   createContest,
   getContests,
-  joinContest
+  joinContest,
+  cancelStudent,
+  getRoomViolations
 } = require('../services/roomService');
 const { finalizeMatch, getRoomResults } = require('../services/rankingService');
 const { supabaseAdmin } = require('../lib/supabaseAdmin');
@@ -269,6 +271,36 @@ router.post('/:id/violation', requireAuth, async (req, res) => {
     return res.status(200).json(result);
   } catch (err) {
     console.error('[POST /api/rooms/:id/violation] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// GET /api/rooms/:id/violations - Admin inspects all students' tab-switch counts
+router.get('/:id/violations', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const students = await getRoomViolations(req.params.id);
+    return res.status(200).json({ students });
+  } catch (err) {
+    console.error('[GET /api/rooms/:id/violations] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// POST /api/rooms/:id/cancel-student - Admin cancels a specific student's test
+router.post('/:id/cancel-student', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const { targetUserId } = req.body;
+    if (!targetUserId) {
+      return res.status(400).json({ error: 'targetUserId is required.' });
+    }
+    const result = await cancelStudent({
+      hostId: req.user.id,
+      roomId: req.params.id,
+      targetUserId
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error('[POST /api/rooms/:id/cancel-student] Error:', err.message);
     return res.status(400).json({ error: err.message });
   }
 });

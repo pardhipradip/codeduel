@@ -91,13 +91,15 @@ export default function Navbar() {
                   </Link>
                 )}
 
-                <Link
-                  to="/practice"
-                  className="flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors"
-                >
-                  <Code className="w-4 h-4 text-emerald-400" />
-                  Practice
-                </Link>
+                {!isAdmin && (
+                  <Link
+                    to="/practice"
+                    className="flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors"
+                  >
+                    <Code className="w-4 h-4 text-emerald-400" />
+                    Practice
+                  </Link>
+                )}
 
                 {/* Friends Button */}
                 {!isAdmin && (

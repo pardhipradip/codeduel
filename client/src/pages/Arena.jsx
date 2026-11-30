@@ -268,6 +268,18 @@ export default function Arena() {
           });
         }
       })
+      .on('broadcast', { event: 'student_cancelled' }, ({ payload }) => {
+        setRecentNotification(`🚫 ${payload.username}'s contest was cancelled by Admin due to tab switching!`);
+        setTimeout(() => setRecentNotification(''), 5500);
+        if (payload.userId === user?.id) {
+          setDisqualified(true);
+        }
+        if (room?.id) {
+          apiRequest(`/api/rooms/${room.id}/leaderboard`).then(res => {
+            setLeaderboard(res.leaderboard || []);
+          });
+        }
+      })
       .subscribe();
 
     // Private code watching channel (For host and spectators)
@@ -764,9 +776,9 @@ export default function Arena() {
               <ShieldAlert className="w-8 h-8 text-red-400 animate-pulse" />
             </div>
             <div>
-              <h2 className="text-xl font-black text-white">Disqualified from Match</h2>
+              <h2 className="text-xl font-black text-white">Contest Ended Due to Tab Switching</h2>
               <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-                You have exceeded the maximum allowed anti-cheat infractions ({room?.max_violations || 3}). Your solution editor has been locked.
+                Your contest session was cancelled due to tab switching / anti-cheat violations ({room?.max_violations || 3} max strikes). Your solution editor has been locked.
               </p>
             </div>
             <div className="pt-2 flex flex-col gap-2">
@@ -777,10 +789,10 @@ export default function Arena() {
                 Watch as Spectator
               </button>
               <Link
-                to="/lobby"
+                to={room?.is_contest ? '/contests' : '/dashboard'}
                 className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-colors"
               >
-                Exit to Lobby
+                {room?.is_contest ? 'Back to Contests' : 'Back to Dashboard'}
               </Link>
             </div>
           </div>
@@ -1017,32 +1029,67 @@ export default function Arena() {
             </div>
 
             <div className="space-y-3">
-              <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Contestant Roster</h4>
-              <div className="space-y-2">
-                {players.map(p => (
-                  <div key={p.userId} className="flex items-center justify-between p-2.5 bg-slate-950 rounded-xl border border-slate-800 text-xs">
-                    <div>
-                      <span className="font-bold text-white">{p.username}</span>
-                      <span className="text-slate-500 font-mono ml-2">Rating: {p.rating}</span>
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                  Student Tab-Switching Inspector
+                </h4>
+                <button
+                  onClick={loadRoomState}
+                  className="text-[11px] text-indigo-400 hover:text-indigo-300 font-semibold"
+                >
+                  Refresh Counts
+                </button>
+              </div>
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {players.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-3 text-center">No students have joined yet.</p>
+                ) : (
+                  players.map(p => (
+                    <div key={p.userId} className="flex items-center justify-between p-3 bg-slate-950 rounded-xl border border-slate-800 text-xs">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-white">{p.username}</span>
+                          {p.disqualified ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-950/80 text-red-400 border border-red-800 font-bold">
+                              Cancelled
+                            </span>
+                          ) : (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/60 text-emerald-400 border border-emerald-800/50 font-semibold">
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-400 mt-0.5 block">
+                          Tab Switches / Strikes:{' '}
+                          <strong className={p.violationCount > 0 ? 'text-red-400' : 'text-slate-300'}>
+                            {p.violationCount || 0} / {room.max_violations || 3}
+                          </strong>
+                        </span>
+                      </div>
+                      {p.userId !== user.id && !p.disqualified && (
+                        <button
+                          onClick={async () => {
+                            if (window.confirm(`Cancel contest for ${p.username} due to tab switching?`)) {
+                              await apiRequest(`/api/rooms/${room.id}/cancel-student`, {
+                                method: 'POST',
+                                body: JSON.stringify({ targetUserId: p.userId })
+                              });
+                              supabase.channel(`room:${code}`).send({
+                                type: 'broadcast',
+                                event: 'student_cancelled',
+                                payload: { userId: p.userId, username: p.username }
+                              });
+                              loadRoomState();
+                            }
+                          }}
+                          className="px-3 py-1.5 bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white rounded-lg border border-red-800 text-[11px] font-bold flex items-center gap-1 transition-colors"
+                        >
+                          <UserX className="w-3.5 h-3.5" /> Cancel Test
+                        </button>
+                      )}
                     </div>
-                    {p.userId !== user.id && (
-                      <button
-                        onClick={async () => {
-                          if (window.confirm(`Kick ${p.username}?`)) {
-                            await apiRequest(`/api/rooms/${room.id}/kick`, {
-                              method: 'POST',
-                              body: JSON.stringify({ targetUserId: p.userId })
-                            });
-                            loadRoomState();
-                          }
-                        }}
-                        className="px-2.5 py-1 bg-red-950/60 hover:bg-red-900 text-red-400 rounded-lg border border-red-900 text-[11px] flex items-center gap-1"
-                      >
-                        <UserX className="w-3 h-3" /> Kick
-                      </button>
-                    )}
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
 
               <div className="pt-4 border-t border-slate-800">

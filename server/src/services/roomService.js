@@ -809,6 +809,63 @@ async function joinContest({ userId, roomId }) {
   return { room: contest, member };
 }
 
+/**
+ * Admin manually cancels a student's contest/match due to tab switching / violations
+ */
+async function cancelStudent({ hostId, roomId, targetUserId }) {
+  const { data: room } = await supabaseAdmin
+    .from('rooms')
+    .select('id, code, host_id')
+    .eq('id', roomId)
+    .single();
+
+  if (!room) {
+    throw new Error('Room or contest not found.');
+  }
+
+  const { data: updated, error } = await supabaseAdmin
+    .from('room_members')
+    .update({ disqualified: true })
+    .eq('room_id', roomId)
+    .eq('user_id', targetUserId)
+    .select('*')
+    .single();
+
+  if (error || !updated) {
+    throw new Error('Failed to cancel student test.');
+  }
+
+  return { success: true, roomCode: room.code, targetUserId, disqualified: true };
+}
+
+/**
+ * Admin inspects all students' tab-switching / violation counts in a contest
+ */
+async function getRoomViolations(roomId) {
+  const { data: members, error } = await supabaseAdmin
+    .from('room_members')
+    .select('user_id, role, violation_count, disqualified, users(username, email)')
+    .eq('room_id', roomId)
+    .eq('role', 'player');
+
+  if (error) throw new Error('Failed to load student violations.');
+
+  const { data: logs } = await supabaseAdmin
+    .from('violations')
+    .select('user_id, type, occurred_at, duration_ms')
+    .eq('room_id', roomId)
+    .order('occurred_at', { ascending: false });
+
+  return (members || []).map((m) => ({
+    userId: m.user_id,
+    username: m.users?.username || 'Student',
+    email: m.users?.email || '',
+    violationCount: m.violation_count || 0,
+    disqualified: !!m.disqualified,
+    logs: (logs || []).filter(l => l.user_id === m.user_id).slice(0, 10)
+  }));
+}
+
 module.exports = {
   createRoom,
   joinRoom,
@@ -821,5 +878,7 @@ module.exports = {
   recordViolation,
   createContest,
   getContests,
-  joinContest
+  joinContest,
+  cancelStudent,
+  getRoomViolations
 };
