@@ -347,7 +347,7 @@ export default function FriendsModal({ isOpen, onClose, initialTab = 'friends' }
                         key={n.id}
                         className="p-3 bg-slate-950/60 border border-slate-800 rounded-xl text-xs flex items-start gap-2.5"
                       >
-                        <Sparkles className="w-4 h-4 text-indigo-400 flex-shrink-0 mt-0.5" />
+                        <Bell className="w-4 h-4 text-indigo-400 flex-shrink-0 mt-0.5" />
                         <div className="flex-1">
                           <p className="text-slate-200">{n.message}</p>
                           <div className="flex items-center justify-between mt-1.5">

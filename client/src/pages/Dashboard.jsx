@@ -143,7 +143,8 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Stat Cards */}
+        {/* Stat Cards (Students Only) */}
+        {!isAdmin && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {/* Rating */}
           <div className="bg-slate-900/70 border border-slate-800 p-5 rounded-xl">
@@ -185,6 +186,7 @@ export default function Dashboard() {
             <p className="text-[11px] text-slate-500 mt-1">{totalMatches} total matches</p>
           </div>
         </div>
+        )}
 
         {/* Scheduled Contests Overview */}
         <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6">
@@ -243,7 +245,8 @@ export default function Dashboard() {
           )}
         </div>
 
-        {/* Dashboard Sections Grid */}
+        {/* Dashboard Sections Grid (Students Only) */}
+        {!isAdmin && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Badges and Achievements */}
           <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6">
@@ -362,6 +365,7 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
+        )}
 
       </div>
     </div>

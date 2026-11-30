@@ -13,7 +13,11 @@ import {
   CheckCircle2, 
   Award,
   Loader2,
-  Users
+  Users,
+  UserPlus,
+  Check,
+  Calendar,
+  LayoutDashboard
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -21,13 +25,26 @@ import { supabase } from '../lib/supabaseClient';
 
 export default function Results() {
   const { code } = useParams();
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const navigate = useNavigate();
 
   const [resultsData, setResultsData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [rematching, setRematching] = useState(false);
   const [error, setError] = useState('');
+  const [sentFriends, setSentFriends] = useState({});
+
+  const handleAddFriend = async (targetUserId) => {
+    try {
+      await apiRequest('/api/friends/request', {
+        method: 'POST',
+        body: JSON.stringify({ targetUserId })
+      });
+      setSentFriends(prev => ({ ...prev, [targetUserId]: true }));
+    } catch (err) {
+      setSentFriends(prev => ({ ...prev, [targetUserId]: true }));
+    }
+  };
 
   useEffect(() => {
     async function fetchResults() {
@@ -191,9 +208,28 @@ export default function Results() {
                       {r.rank === 1 ? '🥇' : r.rank === 2 ? '🥈' : r.rank === 3 ? '🥉' : `#${r.rank}`}
                     </td>
                     <td className="py-3.5 px-4 font-sans">
-                      <span className="font-bold text-white text-xs">
-                        {r.username} {isMe && '(You)'}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-white text-xs">
+                          {r.username} {isMe && '(You)'}
+                        </span>
+                        {!isAdmin && !isMe && (
+                          <button
+                            onClick={() => handleAddFriend(r.userId)}
+                            disabled={sentFriends[r.userId]}
+                            className={`text-[10px] px-2 py-0.5 rounded-md border flex items-center gap-1 transition-colors ${
+                              sentFriends[r.userId]
+                                ? 'bg-emerald-950/50 border-emerald-800 text-emerald-400'
+                                : 'bg-slate-800 hover:bg-indigo-600 border-slate-700 text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {sentFriends[r.userId] ? (
+                              <><Check className="w-2.5 h-2.5" /> Sent</>
+                            ) : (
+                              <><UserPlus className="w-2.5 h-2.5" /> Add Friend</>
+                            )}
+                          </button>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 text-center font-bold">
                       <span className="text-emerald-400">{r.testsPassed}/3</span>
@@ -223,25 +259,18 @@ export default function Results() {
         {/* Action Controls */}
         <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-slate-800">
           <Link
-            to="/lobby"
+            to="/dashboard"
             className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-xl text-xs font-semibold border border-slate-800 transition-colors flex items-center gap-2"
           >
-            <Swords className="w-4 h-4" /> Return to Lobby
+            <LayoutDashboard className="w-4 h-4" /> Back to Dashboard
           </Link>
 
-          <button
-            onClick={handleRematch}
-            disabled={rematching}
-            className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs shadow-lg shadow-indigo-600/30 transition-all flex items-center gap-2"
+          <Link
+            to="/contests"
+            className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs shadow-lg shadow-indigo-600/30 transition-all flex items-center gap-2"
           >
-            {rematching ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <>
-                <RotateCcw className="w-4 h-4" /> Rematch with Same Rules
-              </>
-            )}
-          </button>
+            <Calendar className="w-4 h-4" /> View All Contests
+          </Link>
         </div>
 
       </div>

@@ -74,7 +74,7 @@ int main() {
 
 export default function Arena() {
   const { code } = useParams();
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const navigate = useNavigate();
 
   // Room & Problem Data
@@ -250,11 +250,7 @@ export default function Arena() {
       .on('broadcast', { event: 'violation_alert' }, ({ payload }) => {
         setRecentNotification(`⚠️ Strike #${payload.strikeCount}/${payload.maxViolations} on ${payload.username} (${payload.type})`);
         setTimeout(() => setRecentNotification(''), 4500);
-        if (room?.id) {
-          apiRequest(`/api/rooms/${room.id}/leaderboard`).then(res => {
-            setLeaderboard(res.leaderboard || []);
-          });
-        }
+        loadRoomState();
       })
       .on('broadcast', { event: 'player_disqualified' }, ({ payload }) => {
         setRecentNotification(`🚫 ${payload.username} has been DISQUALIFIED for anti-cheat violations!`);
@@ -262,11 +258,7 @@ export default function Arena() {
         if (payload.userId === user?.id) {
           setDisqualified(true);
         }
-        if (room?.id) {
-          apiRequest(`/api/rooms/${room.id}/leaderboard`).then(res => {
-            setLeaderboard(res.leaderboard || []);
-          });
-        }
+        loadRoomState();
       })
       .on('broadcast', { event: 'student_cancelled' }, ({ payload }) => {
         setRecentNotification(`🚫 ${payload.username}'s contest was cancelled by Admin due to tab switching!`);
@@ -274,11 +266,7 @@ export default function Arena() {
         if (payload.userId === user?.id) {
           setDisqualified(true);
         }
-        if (room?.id) {
-          apiRequest(`/api/rooms/${room.id}/leaderboard`).then(res => {
-            setLeaderboard(res.leaderboard || []);
-          });
-        }
+        loadRoomState();
       })
       .subscribe();
 
@@ -782,12 +770,6 @@ export default function Arena() {
               </p>
             </div>
             <div className="pt-2 flex flex-col gap-2">
-              <button
-                onClick={() => setDisqualifiedModalClosed(true)}
-                className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold transition-colors"
-              >
-                Watch as Spectator
-              </button>
               <Link
                 to={room?.is_contest ? '/contests' : '/dashboard'}
                 className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-colors"
@@ -800,6 +782,100 @@ export default function Arena() {
       )}
 
       {/* Main Arena Workspace */}
+      {isAdmin ? (
+        <div className="flex-1 p-6 md:p-8 max-w-6xl w-full mx-auto space-y-6 overflow-y-auto">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/70 border border-slate-800 p-5 rounded-2xl">
+            <div>
+              <h2 className="text-lg font-extrabold text-white flex items-center gap-2">
+                <Crown className="w-5 h-5 text-amber-400" />
+                Admin Live Contest Monitor
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Inspect student tab-switching strikes in real time and cancel tests if needed.
+              </p>
+            </div>
+            <button
+              onClick={handleHostEndMatch}
+              className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-red-600/20"
+            >
+              <StopCircle className="w-4 h-4" /> End Contest for Everyone
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Left: Real-Time Tab-Switching Inspector */}
+            <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-6 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-red-400" />
+                  Student Tab-Switching Inspector ({players.length})
+                </h3>
+                <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full">
+                  Live Sync
+                </span>
+              </div>
+
+              <div className="space-y-2.5 max-h-[420px] overflow-y-auto">
+                {players.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-6 text-center">No students have joined this contest yet.</p>
+                ) : (
+                  players.map(p => (
+                    <div key={p.userId} className="flex items-center justify-between p-3.5 bg-slate-950 rounded-xl border border-slate-800 text-xs">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-white">{p.username}</span>
+                          {p.disqualified ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-950/80 text-red-400 border border-red-800 font-bold">
+                              Cancelled
+                            </span>
+                          ) : (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/60 text-emerald-400 border border-emerald-800/50 font-semibold">
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-400 mt-1 block">
+                          Tab Switches / Strikes:{' '}
+                          <strong className={p.violationCount > 0 ? 'text-red-400' : 'text-slate-300'}>
+                            {p.violationCount || 0} / {room?.max_violations || 3}
+                          </strong>
+                        </span>
+                      </div>
+
+                      {!p.disqualified && (
+                        <button
+                          onClick={async () => {
+                            if (window.confirm(`Cancel contest for ${p.username} due to tab switching?`)) {
+                              await apiRequest(`/api/rooms/${room.id}/cancel-student`, {
+                                method: 'POST',
+                                body: JSON.stringify({ targetUserId: p.userId })
+                              });
+                              supabase.channel(`room:${code}`).send({
+                                type: 'broadcast',
+                                event: 'student_cancelled',
+                                payload: { userId: p.userId, username: p.username }
+                              });
+                              loadRoomState();
+                            }
+                          }}
+                          className="px-3 py-1.5 bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white rounded-lg border border-red-800 text-[11px] font-bold flex items-center gap-1 transition-colors"
+                        >
+                          <UserX className="w-3.5 h-3.5" /> Cancel Test
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Right: Live Contest Standings */}
+            <div>
+              <Leaderboard leaderboard={leaderboard} currentUserId={user?.id} isLive={!matchEnded} />
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden relative">
         
         {/* Left Column: Problem Details (5 Cols) */}
@@ -1001,6 +1077,7 @@ export default function Arena() {
         </div>
 
       </div>
+      )}
 
       {/* Leaderboard Modal / Drawer Overlay */}
       {showLeaderboard && (
