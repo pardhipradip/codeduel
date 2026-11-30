@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
-import { Swords, Mail, Lock, User, AlertCircle, ArrowRight, Loader2 } from 'lucide-react';
+import { Swords, Mail, Lock, User, AlertCircle, ArrowRight, Loader2, Shield, GraduationCap } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export default function Auth() {
@@ -9,6 +9,7 @@ export default function Auth() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
+  const [role, setRole] = useState('student');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
@@ -45,7 +46,7 @@ export default function Auth() {
         if (password.length < 6) {
           throw new Error('Password must be at least 6 characters.');
         }
-        await signUp(email, password, username);
+        await signUp(email, password, username, role);
         setMessage('Account created successfully! Redirecting...');
         setTimeout(() => navigate('/dashboard'), 1000);
       } else {
@@ -129,22 +130,56 @@ export default function Auth() {
         {/* Email & Password Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
           {isSignUp && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Username
-              </label>
-              <div className="relative">
-                <User className="w-4 h-4 text-slate-500 absolute left-3 top-3 pointer-events-none" />
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. coder_pro"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
-                />
+            <>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Account Type
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setRole('student')}
+                    className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all ${
+                      role === 'student'
+                        ? 'bg-indigo-600/20 border-indigo-500 text-white shadow'
+                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <GraduationCap className="w-4 h-4 text-indigo-400" />
+                    Student
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRole('admin')}
+                    className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all ${
+                      role === 'admin'
+                        ? 'bg-amber-600/20 border-amber-500 text-white shadow'
+                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Shield className="w-4 h-4 text-amber-400" />
+                    Admin
+                  </button>
+                </div>
               </div>
-            </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Username
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-slate-500 absolute left-3 top-3 pointer-events-none" />
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. coder_pro"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+                  />
+                </div>
+              </div>
+            </>
           )}
 
           <div>

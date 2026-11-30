@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Swords, LogOut, User, Trophy, LayoutDashboard, Code, Users, Bell } from 'lucide-react';
+import { Swords, LogOut, User, Trophy, LayoutDashboard, Code, Users, Bell, Calendar, PlusCircle, Shield } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
 import FriendsModal from './FriendsModal';
 
 export default function Navbar() {
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, isAdmin, signOut } = useAuth();
   const navigate = useNavigate();
 
   const [friendsModalOpen, setFriendsModalOpen] = useState(false);
@@ -70,16 +70,26 @@ export default function Navbar() {
                   className="flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors"
                 >
                   <LayoutDashboard className="w-4 h-4 text-indigo-400" />
-                  Dashboard
+                  {isAdmin ? 'Admin Dashboard' : 'Dashboard'}
                 </Link>
 
                 <Link
-                  to="/lobby"
+                  to="/contests"
                   className="flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors"
                 >
-                  <Swords className="w-4 h-4 text-indigo-400" />
-                  Lobby
+                  <Calendar className="w-4 h-4 text-amber-400" />
+                  Contests
                 </Link>
+
+                {isAdmin && (
+                  <Link
+                    to="/create-contest"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-amber-300 hover:text-amber-200 bg-amber-500/10 border border-amber-500/30 px-2.5 py-1 rounded-lg transition-colors"
+                  >
+                    <PlusCircle className="w-3.5 h-3.5" />
+                    Host Contest
+                  </Link>
+                )}
 
                 <Link
                   to="/practice"
@@ -90,17 +100,19 @@ export default function Navbar() {
                 </Link>
 
                 {/* Friends Button */}
-                <button
-                  onClick={() => {
-                    setModalTab('friends');
-                    setFriendsModalOpen(true);
-                  }}
-                  title="Friends & Online Presence"
-                  className="flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors px-2 py-1 rounded-lg hover:bg-slate-800"
-                >
-                  <Users className="w-4 h-4 text-sky-400" />
-                  Friends
-                </button>
+                {!isAdmin && (
+                  <button
+                    onClick={() => {
+                      setModalTab('friends');
+                      setFriendsModalOpen(true);
+                    }}
+                    title="Friends & Online Presence"
+                    className="flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors px-2 py-1 rounded-lg hover:bg-slate-800"
+                  >
+                    <Users className="w-4 h-4 text-sky-400" />
+                    Friends
+                  </button>
+                )}
 
                 {/* Notification Bell */}
                 <button

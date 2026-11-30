@@ -83,14 +83,15 @@ export function AuthProvider({ children }) {
     };
   }, [user]);
 
-  // Sign Up with Email, Password, and Username
-  const signUp = async (email, password, username) => {
+  // Sign Up with Email, Password, Username, and Role ('student' | 'admin')
+  const signUp = async (email, password, username, role = 'student') => {
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
         data: {
           username: username.trim(),
+          role: role === 'admin' ? 'admin' : 'student',
         },
       },
     });
@@ -128,11 +129,16 @@ export function AuthProvider({ children }) {
     setProfile(null);
   };
 
+  const userRole = profile?.role || user?.user_metadata?.role || 'student';
+
   return (
     <AuthContext.Provider
       value={{
         user,
         profile,
+        role: userRole,
+        isAdmin: userRole === 'admin',
+        isStudent: userRole !== 'admin',
         loading,
         onlineUserIds,
         isUserOnline: (id) => onlineUserIds.has(id),

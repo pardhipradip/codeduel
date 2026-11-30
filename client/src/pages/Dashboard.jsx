@@ -12,16 +12,21 @@ import {
   Play,
   Clock,
   Cpu,
-  Sparkles
+  Sparkles,
+  Calendar,
+  PlusCircle,
+  Shield
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabaseClient';
+import { apiRequest } from '../lib/api';
 
 export default function Dashboard() {
-  const { user, profile } = useAuth();
+  const { user, profile, isAdmin } = useAuth();
 
   const [submissions, setSubmissions] = useState([]);
   const [achievements, setAchievements] = useState([]);
+  const [contests, setContests] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
 
   const rating = profile?.rating ?? 1000;
@@ -52,6 +57,14 @@ export default function Dashboard() {
 
         setSubmissions(subs || []);
         setAchievements(achs || []);
+
+        // Fetch scheduled contests
+        try {
+          const contestRes = await apiRequest('/api/rooms/contests');
+          setContests(contestRes.contests || []);
+        } catch (e) {
+          // ignore if migration not yet applied
+        }
       } catch (err) {
         console.error('Failed to load user history:', err);
       } finally {
@@ -70,32 +83,63 @@ export default function Dashboard() {
         {/* Welcome Banner */}
         <div className="bg-gradient-to-r from-indigo-950/70 via-slate-900 to-slate-900 border border-indigo-900/40 rounded-2xl p-6 md:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-xl">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 text-xs font-mono mb-3">
-              <Flame className="w-3.5 h-3.5 text-indigo-400" /> Active Duelist
+            <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border text-xs font-mono mb-3 ${
+              isAdmin
+                ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                : 'bg-indigo-500/10 border-indigo-500/30 text-indigo-300'
+            }`}>
+              {isAdmin ? (
+                <><Shield className="w-3.5 h-3.5 text-amber-400" /> Admin Control Center</>
+              ) : (
+                <><Flame className="w-3.5 h-3.5 text-indigo-400" /> Student Duelist</>
+              )}
             </div>
             <h1 className="text-2xl md:text-3xl font-extrabold text-white">
               Welcome back, <span className="text-indigo-400">{username}</span>!
             </h1>
             <p className="text-xs md:text-sm text-slate-400 mt-1">
-              Your match statistics, Elo rating, and performance logs are synchronized with Supabase cloud.
+              {isAdmin
+                ? 'Schedule coding contests, monitor live student submissions, and publish official rankings.'
+                : 'Practice algorithms, compete in scheduled contests, and track your Elo rating.'}
             </p>
           </div>
 
           <div className="flex items-center gap-3">
-            <Link
-              to="/practice"
-              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-600/30 transition-all"
-            >
-              <Code className="w-4 h-4" />
-              Solo Practice
-            </Link>
-            <Link
-              to="/lobby"
-              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition-all"
-            >
-              <Swords className="w-4 h-4" />
-              Multiplayer Lobby
-            </Link>
+            {isAdmin ? (
+              <>
+                <Link
+                  to="/contests"
+                  className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded-xl text-xs flex items-center gap-2 border border-slate-700 transition-all"
+                >
+                  <Calendar className="w-4 h-4 text-amber-400" />
+                  All Contests
+                </Link>
+                <Link
+                  to="/create-contest"
+                  className="px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-amber-600/30 transition-all"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  Host Contest
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link
+                  to="/practice"
+                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-600/30 transition-all"
+                >
+                  <Code className="w-4 h-4" />
+                  Solo Practice
+                </Link>
+                <Link
+                  to="/contests"
+                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition-all"
+                >
+                  <Calendar className="w-4 h-4" />
+                  Upcoming Contests
+                </Link>
+              </>
+            )}
           </div>
         </div>
 
@@ -140,6 +184,63 @@ export default function Dashboard() {
             <p className="text-2xl font-black text-white">{winRate}%</p>
             <p className="text-[11px] text-slate-500 mt-1">{totalMatches} total matches</p>
           </div>
+        </div>
+
+        {/* Scheduled Contests Overview */}
+        <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-amber-400" />
+              {isAdmin ? 'Hosted Contests & Winners' : 'Upcoming & Recent Contests'}
+            </h3>
+            <Link to="/contests" className="text-xs text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1">
+              View All <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+
+          {contests.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              {isAdmin
+                ? 'You have not hosted any contests yet. Click "Host Contest" to create one.'
+                : 'No contests scheduled yet. Check back soon or watch your Notifications bell!'}
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {contests.slice(0, 3).map((c) => (
+                <div key={c.id} className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="font-mono text-[11px] font-bold text-indigo-400">#{c.code}</span>
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                        c.status === 'live'
+                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                          : c.status === 'waiting'
+                          ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}>
+                        {c.status === 'live' ? 'LIVE' : c.status === 'waiting' ? 'UPCOMING' : 'ENDED'}
+                      </span>
+                    </div>
+                    <h4 className="text-xs font-bold text-white truncate">{c.title || `Contest #${c.code}`}</h4>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {new Date(c.scheduled_start || c.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                    </p>
+                    {c.status === 'finished' && c.winner && (
+                      <p className="text-[11px] text-amber-300 mt-1.5 font-semibold">
+                        🏆 Winner: {c.winner.username} ({c.winner.testsPassed}/{c.winner.totalTests})
+                      </p>
+                    )}
+                  </div>
+                  <Link
+                    to={c.status === 'finished' ? `/results/${c.code}` : '/contests'}
+                    className="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
+                  >
+                    {c.status === 'finished' ? 'View Standings & Winner' : 'Open Contest Page'} <ArrowRight className="w-3 h-3" />
+                  </Link>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Dashboard Sections Grid */}

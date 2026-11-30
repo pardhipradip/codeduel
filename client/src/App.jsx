@@ -12,6 +12,8 @@ import CreateRoom from './pages/CreateRoom';
 import WaitingRoom from './pages/WaitingRoom';
 import Arena from './pages/Arena';
 import Results from './pages/Results';
+import Contests from './pages/Contests';
+import CreateContest from './pages/CreateContest';
 
 export default function App() {
   return (
@@ -49,6 +51,24 @@ export default function App() {
                 element={
                   <ProtectedRoute>
                     <Practice />
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Scheduled Contests (Students & Admins) */}
+              <Route
+                path="/contests"
+                element={
+                  <ProtectedRoute>
+                    <Contests />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/create-contest"
+                element={
+                  <ProtectedRoute>
+                    <CreateContest />
                   </ProtectedRoute>
                 }
               />

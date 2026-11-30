@@ -348,11 +348,24 @@ export default function FriendsModal({ isOpen, onClose, initialTab = 'friends' }
                         className="p-3 bg-slate-950/60 border border-slate-800 rounded-xl text-xs flex items-start gap-2.5"
                       >
                         <Sparkles className="w-4 h-4 text-indigo-400 flex-shrink-0 mt-0.5" />
-                        <div>
+                        <div className="flex-1">
                           <p className="text-slate-200">{n.message}</p>
-                          <span className="text-[10px] text-slate-500 font-mono mt-1 block">
-                            {new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </span>
+                          <div className="flex items-center justify-between mt-1.5">
+                            <span className="text-[10px] text-slate-500 font-mono">
+                              {new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                            {n.data?.subType === 'contest_invite' && (
+                              <button
+                                onClick={() => {
+                                  onClose();
+                                  navigate('/contests');
+                                }}
+                                className="text-[11px] font-bold text-indigo-400 hover:text-indigo-300"
+                              >
+                                View Contests →
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     ))}

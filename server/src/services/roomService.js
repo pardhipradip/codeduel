@@ -353,15 +353,25 @@ async function getLiveLeaderboard(roomId) {
     .select('*')
     .eq('room_id', roomId);
 
-  const startTime = room.started_at ? new Date(room.started_at).getTime() : Date.now();
+  const startTime = room.scheduled_start
+    ? new Date(room.scheduled_start).getTime()
+    : (room.started_at ? new Date(room.started_at).getTime() : Date.now());
 
   // Find best submission per player
   const leaderboard = (members || []).map((m) => {
-    const userSubmissions = (submissions || []).filter(s => s.user_id === m.user_id);
-    
-    // Sort submissions: Highest tests passed, then lowest efficiency score, then earliest submission
+    const allUserSubs = (submissions || []).filter(s => s.user_id === m.user_id);
+    // Prefer submissions that passed the sample run test
+    const validSubs = allUserSubs.filter(s => s.verdict !== 'Sample Failed' && s.tests_passed >= 1);
+    const userSubmissions = validSubs.length > 0 ? validSubs : allUserSubs;
+
+    // Sort submissions: Highest tests passed, then earliest submission (if contest), then lowest efficiency
     userSubmissions.sort((a, b) => {
       if (b.tests_passed !== a.tests_passed) return b.tests_passed - a.tests_passed;
+      if (room.is_contest) {
+        const timeDiff = new Date(a.submitted_at).getTime() - new Date(b.submitted_at).getTime();
+        if (timeDiff !== 0) return timeDiff;
+        return a.efficiency_score - b.efficiency_score;
+      }
       if (a.efficiency_score !== b.efficiency_score) return a.efficiency_score - b.efficiency_score;
       return new Date(a.submitted_at).getTime() - new Date(b.submitted_at).getTime();
     });
@@ -387,27 +397,29 @@ async function getLiveLeaderboard(roomId) {
 
   // Sort by ranking priority:
   // 1. Disqualified players always rank last
-  // 2. 0 tests passed rank below anyone with >= 1 passed test
-  // 3. Tests Passed (DESC) -> Efficiency (ASC) -> Time (ASC)
+  // 2. Valid submissions (>= 1 test passed & sample passed) rank above invalid/0 passed
+  // 3. For contests: Tests Passed (DESC) -> Less Time Taken (ASC) -> Efficiency (ASC)
   leaderboard.sort((a, b) => {
     if (a.disqualified && !b.disqualified) return 1;
     if (!a.disqualified && b.disqualified) return -1;
 
-    // Both passed at least 1 test?
-    const aHasPassed = a.testsPassed > 0;
-    const bHasPassed = b.testsPassed > 0;
+    const aHasPassed = a.testsPassed >= 1 && a.verdict !== 'Sample Failed';
+    const bHasPassed = b.testsPassed >= 1 && b.verdict !== 'Sample Failed';
     if (aHasPassed && !bHasPassed) return -1;
     if (!aHasPassed && bHasPassed) return 1;
 
-    // Default chain: Tests Passed (more is better)
     if (b.testsPassed !== a.testsPassed) {
       return b.testsPassed - a.testsPassed;
     }
-    // Efficiency (lower is better)
+    if (room.is_contest) {
+      if (a.finishTimeSec !== b.finishTimeSec) {
+        return a.finishTimeSec - b.finishTimeSec;
+      }
+      return a.efficiencyScore - b.efficiencyScore;
+    }
     if (a.efficiencyScore !== b.efficiencyScore) {
       return a.efficiencyScore - b.efficiencyScore;
     }
-    // Time (earlier is better)
     return a.finishTimeSec - b.finishTimeSec;
   });
 
@@ -489,6 +501,314 @@ async function recordViolation({ roomId, userId, type, durationMs = 0 }) {
   };
 }
 
+/**
+ * Admin hosts a scheduled contest and notifies all student accounts
+ */
+async function createContest({
+  hostId,
+  title,
+  scheduledStart,
+  durationMin = 30,
+  entryWindowMin = 5,
+  language = 'any',
+  questionIds = [],
+  antiCheat = true,
+  maxViolations = 3,
+  violationAction = 'disqualify',
+  requireFullscreen = false,
+  blockPaste = true,
+  penaltySeconds = 60
+}) {
+  if (!title || !title.trim()) {
+    throw new Error('Contest title is required.');
+  }
+  if (!scheduledStart) {
+    throw new Error('Scheduled start date & time is required.');
+  }
+
+  const startDate = new Date(scheduledStart);
+  if (isNaN(startDate.getTime())) {
+    throw new Error('Invalid start date & time.');
+  }
+
+  // Generate unique 6-character code
+  let code = '';
+  let isUnique = false;
+  while (!isUnique) {
+    code = generateRoomCode();
+    const { data: existing } = await supabaseAdmin
+      .from('rooms')
+      .select('id')
+      .eq('code', code)
+      .single();
+    if (!existing) isUnique = true;
+  }
+
+  // Determine initial status (live if start time is right now or slightly past, else waiting)
+  const now = Date.now();
+  const isAlreadyStarted = now >= startDate.getTime();
+
+  const { data: room, error: roomError } = await supabaseAdmin
+    .from('rooms')
+    .insert([{
+      code,
+      host_id: hostId,
+      title: title.trim(),
+      is_contest: true,
+      scheduled_start: startDate.toISOString(),
+      entry_window_min: entryWindowMin,
+      started_at: isAlreadyStarted ? startDate.toISOString() : null,
+      language,
+      max_players: 500,
+      criteria: ['tests', 'time', 'efficiency'],
+      duration_min: parseInt(durationMin) || 30,
+      is_public: true,
+      status: isAlreadyStarted ? 'live' : 'waiting',
+      anti_cheat: !!antiCheat,
+      max_violations: parseInt(maxViolations) || 3,
+      violation_action: violationAction,
+      require_fullscreen: !!requireFullscreen,
+      block_paste: !!blockPaste,
+      penalty_seconds: parseInt(penaltySeconds) || 60
+    }])
+    .select('*')
+    .single();
+
+  if (roomError) {
+    throw new Error(`Failed to create contest: ${roomError.message}`);
+  }
+
+  // Link selected question(s)
+  let targetQuestionIds = questionIds;
+  if (!targetQuestionIds || targetQuestionIds.length === 0) {
+    const { data: qs } = await supabaseAdmin.from('questions').select('id').limit(1);
+    if (qs && qs.length > 0) targetQuestionIds = [qs[0].id];
+  }
+
+  if (targetQuestionIds && targetQuestionIds.length > 0) {
+    const roomQuestions = targetQuestionIds.map((qId, idx) => ({
+      room_id: room.id,
+      question_id: qId,
+      order_no: idx + 1
+    }));
+    await supabaseAdmin.from('room_questions').insert(roomQuestions);
+  }
+
+  // Notify ALL registered students in public.users
+  const { data: students } = await supabaseAdmin
+    .from('users')
+    .select('id')
+    .eq('role', 'student')
+    .neq('id', hostId);
+
+  if (students && students.length > 0) {
+    const formattedStart = startDate.toLocaleString('en-IN', {
+      dateStyle: 'medium',
+      timeStyle: 'short'
+    });
+
+    const notifications = students.map(s => ({
+      user_id: s.id,
+      sender_id: hostId,
+      type: 'rematch_invite',
+      status: 'unread',
+      message: `🏆 New Contest: "${title.trim()}" starts on ${formattedStart} (${durationMin} mins)`,
+      data: {
+        subType: 'contest_invite',
+        roomId: room.id,
+        roomCode: room.code,
+        title: title.trim(),
+        scheduledStart: startDate.toISOString(),
+        durationMin: parseInt(durationMin) || 30
+      }
+    }));
+
+    const { error: notifError } = await supabaseAdmin
+      .from('notifications')
+      .insert(notifications);
+
+    if (notifError) {
+      console.error('[createContest] Notification broadcast error:', notifError.message);
+    }
+  }
+
+  return room;
+}
+
+/**
+ * Fetch all contests with auto-status transitions and 5-minute entry window state
+ */
+async function getContests({ userId }) {
+  const { data: contests, error } = await supabaseAdmin
+    .from('rooms')
+    .select('*, host:users!rooms_host_id_fkey(username)')
+    .eq('is_contest', true)
+    .order('scheduled_start', { ascending: false });
+
+  if (error) {
+    throw new Error(`Failed to fetch contests: ${error.message}`);
+  }
+
+  const now = Date.now();
+  const { finalizeMatch } = require('./rankingService');
+
+  const enriched = await Promise.all((contests || []).map(async (c) => {
+    const startMs = c.scheduled_start ? new Date(c.scheduled_start).getTime() : new Date(c.created_at).getTime();
+    const durationMs = (c.duration_min || 30) * 60 * 1000;
+    const entryWindowMs = (c.entry_window_min || 5) * 60 * 1000;
+    const endMs = startMs + durationMs;
+    const entryCloseMs = startMs + entryWindowMs;
+
+    let currentStatus = c.status;
+
+    // Auto-transition waiting -> live
+    if (currentStatus === 'waiting' && now >= startMs && now < endMs) {
+      currentStatus = 'live';
+      await supabaseAdmin
+        .from('rooms')
+        .update({ status: 'live', started_at: new Date(startMs).toISOString() })
+        .eq('id', c.id);
+    }
+
+    // Auto-transition waiting/live -> finished & finalize results
+    if (currentStatus !== 'finished' && now >= endMs) {
+      currentStatus = 'finished';
+      try {
+        await finalizeMatch(c.id);
+      } catch (e) {
+        await supabaseAdmin.from('rooms').update({ status: 'finished' }).eq('id', c.id);
+      }
+    }
+
+    // Fetch participant count & check if current user joined
+    const { data: members } = await supabaseAdmin
+      .from('room_members')
+      .select('user_id')
+      .eq('room_id', c.id)
+      .eq('role', 'player');
+
+    const participantCount = (members || []).length;
+    const hasJoined = (members || []).some(m => m.user_id === userId);
+
+    // Fetch contest question title
+    const { data: rq } = await supabaseAdmin
+      .from('room_questions')
+      .select('questions(title, difficulty)')
+      .eq('room_id', c.id)
+      .limit(1);
+
+    const question = rq?.[0]?.questions || null;
+
+    // If finished, fetch rank #1 winner
+    let winner = null;
+    if (currentStatus === 'finished') {
+      const { data: topResult } = await supabaseAdmin
+        .from('results')
+        .select('rank, tests_passed, total_tests, finish_time_sec, users(username)')
+        .eq('room_id', c.id)
+        .eq('rank', 1)
+        .limit(1);
+
+      if (topResult && topResult.length > 0 && topResult[0].tests_passed >= 1) {
+        winner = {
+          username: topResult[0].users?.username || 'Winner',
+          testsPassed: topResult[0].tests_passed,
+          totalTests: topResult[0].total_tests,
+          finishTimeSec: topResult[0].finish_time_sec
+        };
+      }
+    }
+
+    return {
+      ...c,
+      status: currentStatus,
+      participantCount,
+      hasJoined,
+      questionTitle: question?.title || 'Coding Challenge',
+      questionDifficulty: question?.difficulty || 'Easy',
+      entryOpen: currentStatus === 'live' && now >= startMs && now <= entryCloseMs,
+      entryClosesAt: new Date(entryCloseMs).toISOString(),
+      endsAt: new Date(endMs).toISOString(),
+      winner
+    };
+  }));
+
+  return enriched;
+}
+
+/**
+ * Student joins a contest (enforces first 5-minute entry window)
+ */
+async function joinContest({ userId, roomId }) {
+  const { data: contest, error } = await supabaseAdmin
+    .from('rooms')
+    .select('*')
+    .eq('id', roomId)
+    .eq('is_contest', true)
+    .single();
+
+  if (error || !contest) {
+    throw new Error('Contest not found.');
+  }
+
+  const now = Date.now();
+  const startMs = contest.scheduled_start ? new Date(contest.scheduled_start).getTime() : new Date(contest.created_at).getTime();
+  const durationMs = (contest.duration_min || 30) * 60 * 1000;
+  const entryWindowMs = (contest.entry_window_min || 5) * 60 * 1000;
+  const endMs = startMs + durationMs;
+  const entryCloseMs = startMs + entryWindowMs;
+
+  if (contest.status === 'finished' || now >= endMs) {
+    throw new Error('This contest has already ended.');
+  }
+
+  if (now < startMs) {
+    throw new Error('This contest has not started yet.');
+  }
+
+  // Check if student already joined within the 5-min window
+  const { data: existing } = await supabaseAdmin
+    .from('room_members')
+    .select('*')
+    .eq('room_id', contest.id)
+    .eq('user_id', userId)
+    .single();
+
+  if (existing) {
+    return { room: contest, member: existing };
+  }
+
+  // Enforce 5-minute entry window for new entrants
+  if (now > entryCloseMs) {
+    throw new Error(`Entry window closed! Students can only join within the first ${contest.entry_window_min || 5} minutes of the contest.`);
+  }
+
+  // Ensure room status is live
+  if (contest.status !== 'live') {
+    await supabaseAdmin
+      .from('rooms')
+      .update({ status: 'live', started_at: new Date(startMs).toISOString() })
+      .eq('id', contest.id);
+  }
+
+  const { data: member, error: joinErr } = await supabaseAdmin
+    .from('room_members')
+    .insert([{
+      room_id: contest.id,
+      user_id: userId,
+      role: 'player',
+      ready: true
+    }])
+    .select('*')
+    .single();
+
+  if (joinErr) {
+    throw new Error(`Failed to join contest: ${joinErr.message}`);
+  }
+
+  return { room: contest, member };
+}
+
 module.exports = {
   createRoom,
   joinRoom,
@@ -498,5 +818,8 @@ module.exports = {
   endMatch,
   kickPlayer,
   getLiveLeaderboard,
-  recordViolation
+  recordViolation,
+  createContest,
+  getContests,
+  joinContest
 };

@@ -191,6 +191,13 @@ export default function Arena() {
 
       if (remainingSec <= 0) {
         setMatchEnded(true);
+        if (room.is_contest) {
+          apiRequest(`/api/rooms/${room.id}/finalize`, { method: 'POST' })
+            .then(() => {
+              navigate(`/results/${room.code}`);
+            })
+            .catch(() => {});
+        }
       }
     };
 
@@ -229,8 +236,11 @@ export default function Arena() {
           confetti({ particleCount: 150, spread: 90, origin: { y: 0.5 } });
         }
       })
-      .on('broadcast', { event: 'match_ended' }, () => {
+      .on('broadcast', { event: 'match_ended' }, ({ payload }) => {
         setMatchEnded(true);
+        if (payload?.redirectResults || room?.is_contest) {
+          navigate(`/results/${code}`);
+        }
       })
       .on('broadcast', { event: 'rematch_created' }, ({ payload }) => {
         if (payload.newRoomCode) {
@@ -491,9 +501,20 @@ export default function Arena() {
         confetti({ particleCount: 120, spread: 80, origin: { y: 0.6 } });
       }
 
-      // Check if player solved ALL test cases -> Instant Victory!
-      if (data.verdict === 'Accepted' && data.testsPassed === data.totalTests) {
-        // Finalize match on the server (calculates Elo, updates users, inserts results)
+      // Contest Mode: do NOT stop the contest early for other students!
+      if (room.is_contest) {
+        if (!data.samplePassed) {
+          setError('Submission not accepted: Your code must pass the sample (Run) test case first!');
+        } else if (data.contestAccepted) {
+          setRecentNotification(
+            `✅ Submission Recorded (${data.testsPassed}/${data.totalTests} tests passed). Rankings will be published after the contest ends.`
+          );
+          setTimeout(() => setRecentNotification(''), 6000);
+        } else {
+          setError('Submission not accepted: At least 1 test case must pass.');
+        }
+      } else if (data.verdict === 'Accepted' && data.testsPassed === data.totalTests) {
+        // 1v1 Duel Mode: Instant Victory!
         await apiRequest(`/api/rooms/${room.id}/finalize`, { method: 'POST' });
 
         // Broadcast to everyone in the room
@@ -543,12 +564,18 @@ export default function Arena() {
     if (window.confirm('Are you sure you want to end this match for all contestants?')) {
       try {
         await apiRequest(`/api/rooms/${room.id}/end`, { method: 'POST' });
+        if (room.is_contest) {
+          await apiRequest(`/api/rooms/${room.id}/finalize`, { method: 'POST' });
+        }
         setMatchEnded(true);
         supabase.channel(`room:${code}`).send({
           type: 'broadcast',
           event: 'match_ended',
-          payload: {}
+          payload: { redirectResults: !!room.is_contest }
         });
+        if (room.is_contest) {
+          navigate(`/results/${room.code}`);
+        }
       } catch (err) {
         setError(err.message);
       }

@@ -43,4 +43,37 @@ async function requireAuth(req, res, next) {
   }
 }
 
-module.exports = { requireAuth };
+/**
+ * requireAdmin - Ensures authenticated user has 'admin' role
+ */
+async function requireAdmin(req, res, next) {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Unauthorized.' });
+    }
+
+    const { data: profile, error } = await supabaseAdmin
+      .from('users')
+      .select('role')
+      .eq('id', req.user.id)
+      .single();
+
+    const role = profile?.role || req.user.user_metadata?.role || 'student';
+
+    if (error && !req.user.user_metadata?.role) {
+      return res.status(403).json({ error: 'Forbidden: Admin access required.' });
+    }
+
+    if (role !== 'admin') {
+      return res.status(403).json({ error: 'Forbidden: Only Admins can host or manage contests.' });
+    }
+
+    req.userRole = role;
+    next();
+  } catch (err) {
+    console.error('[Admin Middleware] Error:', err);
+    return res.status(500).json({ error: 'Internal authorization error.' });
+  }
+}
+
+module.exports = { requireAuth, requireAdmin };

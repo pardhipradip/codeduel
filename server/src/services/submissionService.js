@@ -72,6 +72,8 @@ async function submitSolution({ userId, roomId, questionId, sourceCode, language
   // 3. Separate standard tests from benchmark test
   const regularTests = evaluation.results.filter(r => r.type !== 'benchmark');
   const regularPassed = regularTests.filter(r => r.passed).length;
+  const sampleTests = regularTests.filter(r => r.type === 'sample');
+  const samplePassed = sampleTests.length === 0 || sampleTests.every(r => r.passed);
   const benchmarkResult = evaluation.results.find(r => r.type === 'benchmark');
 
   // 4. Calculate Efficiency Score (Section 7 formula: 70% time + 30% memory weight)
@@ -82,10 +84,17 @@ async function submitSolution({ userId, roomId, questionId, sourceCode, language
 
   // 5. Determine overall verdict
   let verdict = 'Accepted';
-  const firstFailed = evaluation.results.find(r => !r.passed);
-  if (firstFailed) {
-    verdict = firstFailed.status || 'Wrong Answer';
+  if (!samplePassed) {
+    verdict = 'Sample Failed';
+  } else {
+    const firstFailed = evaluation.results.find(r => !r.passed);
+    if (firstFailed) {
+      verdict = firstFailed.status || 'Wrong Answer';
+    }
   }
+
+  // Contest acceptance rule: must pass the sample (run) test AND at least 1 test case
+  const contestAccepted = samplePassed && regularPassed >= 1;
 
   // 6. Save submission record into database
   const submissionData = {
@@ -115,6 +124,8 @@ async function submitSolution({ userId, roomId, questionId, sourceCode, language
   return {
     submissionId: savedSubmission?.id,
     verdict,
+    samplePassed,
+    contestAccepted,
     testsPassed: regularPassed,
     totalTests: regularTests.length,
     execTimeMs: evaluation.totalTimeMs,

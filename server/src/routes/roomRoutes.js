@@ -4,7 +4,7 @@
 
 const express = require('express');
 const router = express.Router();
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireAdmin } = require('../middleware/auth');
 const {
   createRoom,
   joinRoom,
@@ -14,7 +14,10 @@ const {
   endMatch,
   kickPlayer,
   getLiveLeaderboard,
-  recordViolation
+  recordViolation,
+  createContest,
+  getContests,
+  joinContest
 } = require('../services/roomService');
 const { finalizeMatch, getRoomResults } = require('../services/rankingService');
 const { supabaseAdmin } = require('../lib/supabaseAdmin');
@@ -102,6 +105,45 @@ router.get('/public', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[GET /api/rooms/public] Error:', err.message);
     return res.status(500).json({ error: 'Failed to fetch public rooms.' });
+  }
+});
+
+// POST /api/rooms/contest - Admin hosts a scheduled contest & notifies all students
+router.post('/contest', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const contest = await createContest({
+      hostId: req.user.id,
+      ...req.body
+    });
+    return res.status(201).json({ success: true, contest });
+  } catch (err) {
+    console.error('[POST /api/rooms/contest] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// GET /api/rooms/contests - Fetch all upcoming, live, and ended contests
+router.get('/contests', requireAuth, async (req, res) => {
+  try {
+    const contests = await getContests({ userId: req.user.id });
+    return res.status(200).json({ contests });
+  } catch (err) {
+    console.error('[GET /api/rooms/contests] Error:', err.message);
+    return res.status(500).json({ error: 'Failed to fetch contests.' });
+  }
+});
+
+// POST /api/rooms/contest/:id/join - Student joins contest (first 5 min entry window)
+router.post('/contest/:id/join', requireAuth, async (req, res) => {
+  try {
+    const result = await joinContest({
+      userId: req.user.id,
+      roomId: req.params.id
+    });
+    return res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    console.error('[POST /api/rooms/contest/:id/join] Error:', err.message);
+    return res.status(400).json({ error: err.message });
   }
 });
 
