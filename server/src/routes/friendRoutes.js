@@ -185,7 +185,36 @@ router.get('/notifications', requireAuth, async (req, res) => {
 
     if (error) throw error;
 
-    return res.status(200).json({ notifications: notifications || [] });
+    // Filter out expired/ended contest_invite notifications
+    const contestRoomIds = (notifications || [])
+      .filter(n => n.data?.subType === 'contest_invite' && n.data?.roomId)
+      .map(n => n.data.roomId);
+
+    let finishedRoomIds = new Set();
+    if (contestRoomIds.length > 0) {
+      const { data: contestRooms } = await supabaseAdmin
+        .from('rooms')
+        .select('id, status, scheduled_start, duration_min')
+        .in('id', contestRoomIds);
+
+      const now = Date.now();
+      for (const r of (contestRooms || [])) {
+        const startMs = r.scheduled_start ? new Date(r.scheduled_start).getTime() : 0;
+        const endMs = startMs + ((r.duration_min || 30) * 60 * 1000);
+        if (r.status === 'finished' || (startMs > 0 && now >= endMs)) {
+          finishedRoomIds.add(r.id);
+        }
+      }
+    }
+
+    const activeNotifications = (notifications || []).filter(n => {
+      if (n.data?.subType === 'contest_invite' && n.data?.roomId && finishedRoomIds.has(n.data.roomId)) {
+        return false;
+      }
+      return true;
+    });
+
+    return res.status(200).json({ notifications: activeNotifications });
   } catch (err) {
     console.error('[GET /api/notifications] Error:', err.message);
     return res.status(500).json({ error: err.message });
