@@ -84,6 +84,18 @@ async function finalizeMatch(roomId) {
     throw new Error('Room not found.');
   }
 
+  // Check if already finalized to avoid double-updating Elo/Wins
+  const { data: existingResults } = await supabaseAdmin
+    .from('results')
+    .select('id')
+    .eq('room_id', roomId)
+    .limit(1);
+
+  if (room.status === 'finished' && existingResults && existingResults.length > 0) {
+    const standings = await getLiveLeaderboard(roomId);
+    return { standings, eloChanges: {}, alreadyFinalized: true };
+  }
+
   // 2. Compute final standings from submissions
   const standings = await getLiveLeaderboard(roomId);
   if (standings.length === 0) {
@@ -140,15 +152,15 @@ async function finalizeMatch(roomId) {
     });
 
     // Check Badge: "First Win"
-    if (isWinner && currentWins === 0) {
+    if (isWinner) {
       achievementsToAward.push({
         user_id: player.userId,
         badge: 'First Win'
       });
     }
 
-    // Check Badge: "Speed Demon" (Solved under 3 minutes = 180s)
-    if (isWinner && player.finishTimeSec <= 180 && player.finishTimeSec > 0) {
+    // Check Badge: "Speed Demon" (Solved all test cases under 3 minutes = 180s)
+    if (!player.disqualified && player.testsPassed >= 1 && player.testsPassed === player.totalTests && player.finishTimeSec <= 180 && player.finishTimeSec >= 0) {
       achievementsToAward.push({
         user_id: player.userId,
         badge: 'Speed Demon'
@@ -156,7 +168,7 @@ async function finalizeMatch(roomId) {
     }
 
     // Check Badge: "Efficiency Master"
-    if (isWinner && player.efficiencyScore <= 20) {
+    if (!player.disqualified && player.testsPassed >= 1 && player.efficiencyScore <= 20) {
       achievementsToAward.push({
         user_id: player.userId,
         badge: 'Efficiency Master'
@@ -185,6 +197,35 @@ async function finalizeMatch(roomId) {
         await supabaseAdmin.from('achievements').insert([ach]);
       }
     }
+  }
+
+  // 7. Mark room finished & send "Contest Ended" notification to all participants
+  await supabaseAdmin
+    .from('rooms')
+    .update({ status: 'finished' })
+    .eq('id', room.id);
+
+  if (room.is_contest && standings.length > 0) {
+    const topPlayer = standings[0];
+    const winnerText = topPlayer && topPlayer.testsPassed >= 1
+      ? ` Winner: ${topPlayer.username} (${topPlayer.testsPassed}/${topPlayer.totalTests} tests).`
+      : '';
+
+    const endNotifs = standings.map(p => ({
+      user_id: p.userId,
+      sender_id: room.host_id,
+      type: 'rematch_invite',
+      status: 'unread',
+      message: `🏁 Contest Ended: "${room.title || room.code}" has finished!${winnerText}`,
+      data: {
+        subType: 'contest_ended',
+        roomId: room.id,
+        roomCode: room.code,
+        title: room.title || room.code
+      }
+    }));
+
+    await supabaseAdmin.from('notifications').insert(endNotifs);
   }
 
   // 7. Update room status to 'finished'
@@ -216,6 +257,18 @@ async function getRoomResults(roomCode) {
 
   if (roomError || !room) {
     throw new Error('Room not found.');
+  }
+
+  // Check if already finalized to avoid double-updating Elo/Wins
+  const { data: existingResults } = await supabaseAdmin
+    .from('results')
+    .select('id')
+    .eq('room_id', roomId)
+    .limit(1);
+
+  if (room.status === 'finished' && existingResults && existingResults.length > 0) {
+    const standings = await getLiveLeaderboard(roomId);
+    return { standings, eloChanges: {}, alreadyFinalized: true };
   }
 
   // Fetch results table rows

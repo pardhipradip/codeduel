@@ -22,9 +22,10 @@ import { supabase } from '../lib/supabaseClient';
 import { apiRequest } from '../lib/api';
 
 export default function Dashboard() {
-  const { user, profile, isAdmin } = useAuth();
+  const { user, profile, isAdmin, refreshProfile } = useAuth();
 
   const [submissions, setSubmissions] = useState([]);
+  const [contestResults, setContestResults] = useState([]);
   const [achievements, setAchievements] = useState([]);
   const [contests, setContests] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
@@ -41,12 +42,23 @@ export default function Dashboard() {
       if (!user) return;
       try {
         setLoadingHistory(true);
-        // Fetch recent submissions
+        refreshProfile();
+
+        // Fetch recent contest submissions (only actual match/contest submissions)
         const { data: subs } = await supabase
           .from('submissions')
-          .select('*, questions(title, difficulty)')
+          .select('*, questions(title, difficulty), rooms(code, title, is_contest, status)')
           .eq('user_id', user.id)
+          .not('room_id', 'is', null)
           .order('submitted_at', { ascending: false })
+          .limit(6);
+
+        // Fetch student's official contest results
+        const { data: resRows } = await supabase
+          .from('results')
+          .select('*, rooms(code, title, is_contest, scheduled_start)')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false })
           .limit(6);
 
         // Fetch user badges
@@ -56,6 +68,7 @@ export default function Dashboard() {
           .eq('user_id', user.id);
 
         setSubmissions(subs || []);
+        setContestResults(resRows || []);
         setAchievements(achs || []);
 
         // Fetch scheduled contests
@@ -189,61 +202,69 @@ export default function Dashboard() {
         )}
 
         {/* Scheduled Contests Overview */}
-        <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-amber-400" />
-              {isAdmin ? 'Hosted Contests & Winners' : 'Upcoming & Recent Contests'}
-            </h3>
-            <Link to="/contests" className="text-xs text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1">
-              View All <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
+        {(() => {
+          const visibleContests = isAdmin
+            ? contests
+            : contests.filter(c => c.status !== 'finished');
 
-          {contests.length === 0 ? (
-            <p className="text-xs text-slate-500">
-              {isAdmin
-                ? 'You have not hosted any contests yet. Click "Host Contest" to create one.'
-                : 'No contests scheduled yet. Check back soon or watch your Notifications bell!'}
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {contests.slice(0, 3).map((c) => (
-                <div key={c.id} className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3">
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="font-mono text-[11px] font-bold text-indigo-400">#{c.code}</span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                        c.status === 'live'
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                          : c.status === 'waiting'
-                          ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}>
-                        {c.status === 'live' ? 'LIVE' : c.status === 'waiting' ? 'UPCOMING' : 'ENDED'}
-                      </span>
+          return (
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-amber-400" />
+                  {isAdmin ? 'Hosted Contests & Winners' : 'Upcoming & Live Contests'}
+                </h3>
+                <Link to="/contests" className="text-xs text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1">
+                  View All <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+
+              {visibleContests.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  {isAdmin
+                    ? 'You have not hosted any contests yet. Click "Host Contest" to create one.'
+                    : 'No upcoming or live contests right now. Check Recent Contest Submissions below for past results!'}
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {visibleContests.slice(0, 3).map((c) => (
+                    <div key={c.id} className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3">
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="font-mono text-[11px] font-bold text-indigo-400">#{c.code}</span>
+                          <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                            c.status === 'live'
+                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                              : c.status === 'waiting'
+                              ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
+                              : 'bg-slate-800 text-slate-400'
+                          }`}>
+                            {c.status === 'live' ? 'LIVE' : c.status === 'waiting' ? 'UPCOMING' : 'ENDED'}
+                          </span>
+                        </div>
+                        <h4 className="text-xs font-bold text-white truncate">{c.title || `Contest #${c.code}`}</h4>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          {new Date(c.scheduled_start || c.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                        </p>
+                        {c.status === 'finished' && c.winner && (
+                          <p className="text-[11px] text-amber-300 mt-1.5 font-semibold">
+                            🏆 Winner: {c.winner.username} ({c.winner.testsPassed}/{c.winner.totalTests})
+                          </p>
+                        )}
+                      </div>
+                      <Link
+                        to={c.status === 'finished' ? `/results/${c.code}` : '/contests'}
+                        className="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
+                      >
+                        {c.status === 'finished' ? 'View Standings & Winner' : 'Open Contest Page'} <ArrowRight className="w-3 h-3" />
+                      </Link>
                     </div>
-                    <h4 className="text-xs font-bold text-white truncate">{c.title || `Contest #${c.code}`}</h4>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      {new Date(c.scheduled_start || c.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
-                    </p>
-                    {c.status === 'finished' && c.winner && (
-                      <p className="text-[11px] text-amber-300 mt-1.5 font-semibold">
-                        🏆 Winner: {c.winner.username} ({c.winner.testsPassed}/{c.winner.totalTests})
-                      </p>
-                    )}
-                  </div>
-                  <Link
-                    to={c.status === 'finished' ? `/results/${c.code}` : '/contests'}
-                    className="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
-                  >
-                    {c.status === 'finished' ? 'View Standings & Winner' : 'Open Contest Page'} <ArrowRight className="w-3 h-3" />
-                  </Link>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
-          )}
-        </div>
+          );
+        })()}
 
         {/* Dashboard Sections Grid (Students Only) */}
         {!isAdmin && (
@@ -301,27 +322,64 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* Recent Match Log */}
+          {/* Recent Contest Submissions */}
           <div className="lg:col-span-2 bg-slate-900/60 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between">
             <div>
               <h3 className="text-sm font-bold text-white mb-4 flex items-center gap-2">
-                <Code className="w-4 h-4 text-indigo-400" /> Recent Submission Logs
+                <Code className="w-4 h-4 text-indigo-400" /> Recent Contest Submissions
               </h3>
 
               {loadingHistory ? (
                 <div className="py-12 text-center text-slate-500 text-xs">
-                  Loading match history...
+                  Loading contest history...
                 </div>
-              ) : submissions.length === 0 ? (
+              ) : contestResults.length === 0 && submissions.length === 0 ? (
                 <div className="text-center py-12 border border-dashed border-slate-800 rounded-xl bg-slate-950/40">
                   <Code className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-                  <p className="text-xs font-semibold text-slate-300">No match submissions yet</p>
+                  <p className="text-xs font-semibold text-slate-300">No contest submissions yet</p>
                   <p className="text-[11px] text-slate-500 mt-1 max-w-sm mx-auto">
-                    When you participate in matches, your verdict, language, execution time, and efficiency scores will be logged here.
+                    Only contests you participate in and submit solutions to will appear here with your rank, tests passed, and winner details.
                   </p>
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
+                  {contestResults.map((res) => (
+                    <div
+                      key={res.id}
+                      className="p-3.5 bg-slate-950/80 border border-slate-800/90 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className={`px-2.5 py-1 rounded-lg font-mono font-bold text-[11px] ${
+                          res.rank === 1 && res.tests_passed >= 1
+                            ? 'bg-amber-500/15 text-amber-300 border border-amber-500/40'
+                            : 'bg-slate-800 text-slate-300 border border-slate-700'
+                        }`}>
+                          {res.rank === 1 ? '🥇 #1' : res.rank === 2 ? '🥈 #2' : res.rank === 3 ? '🥉 #3' : `#${res.rank}`}
+                        </span>
+                        <div>
+                          <span className="font-bold text-white block">
+                            {res.rooms?.title || `Contest #${res.rooms?.code || ''}`}
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            Tests: <strong className="text-emerald-400">{res.tests_passed}/3</strong> • Eff: {res.efficiency || '--'} • Rating:{' '}
+                            <strong className={res.rating_change >= 0 ? 'text-emerald-400' : 'text-red-400'}>
+                              {res.rating_change >= 0 ? `+${res.rating_change}` : res.rating_change}
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
+
+                      {res.rooms?.code && (
+                        <Link
+                          to={`/results/${res.rooms.code}`}
+                          className="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
+                        >
+                          View Results & Winner <ArrowRight className="w-3 h-3" />
+                        </Link>
+                      )}
+                    </div>
+                  ))}
+
                   {submissions.map((sub) => (
                     <div
                       key={sub.id}
@@ -337,7 +395,7 @@ export default function Dashboard() {
                         </span>
                         <div>
                           <span className="font-bold text-white block">
-                            {sub.questions?.title || 'Coding Duel'}
+                            {sub.rooms?.title || sub.questions?.title || 'Contest Submission'}
                           </span>
                           <span className="text-[10px] text-slate-500 font-mono">
                             Language: <span className="uppercase text-slate-300">{sub.language}</span> • {new Date(sub.submitted_at).toLocaleDateString()}

@@ -72,8 +72,10 @@ export default function Contests() {
     const hrs = Math.floor(diff / 3600);
     const mins = Math.floor((diff % 3600) / 60);
     const secs = diff % 60;
-    if (hrs > 0) return `${hrs}h ${mins}m ${secs}s`;
-    return `${mins}m ${secs < 10 ? '0' : ''}${secs}s`;
+    const mStr = mins < 10 ? `0${mins}` : `${mins}`;
+    const sStr = secs < 10 ? `0${secs}` : `${secs}`;
+    if (hrs > 0) return `${hrs}:${mStr}:${sStr}`;
+    return `${mStr}:${sStr}`;
   };
 
   return (
@@ -218,6 +220,13 @@ export default function Contests() {
                       <div className="text-xs font-mono text-amber-300 bg-amber-950/30 border border-amber-800/40 px-3 py-2 rounded-xl flex items-center justify-between">
                         <span>Starts in:</span>
                         <span className="font-bold">{formatCountdown(startMs)}</span>
+                      </div>
+                    )}
+
+                    {isLive && (
+                      <div className="text-xs font-mono text-indigo-300 bg-indigo-950/30 border border-indigo-800/40 px-3 py-2 rounded-xl flex items-center justify-between">
+                        <span>Contest Time Left:</span>
+                        <span className="font-bold">{formatCountdown(endMs)}</span>
                       </div>
                     )}
 

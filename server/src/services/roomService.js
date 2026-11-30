@@ -704,7 +704,7 @@ async function getContests({ userId }) {
     if (currentStatus === 'finished') {
       const { data: topResult } = await supabaseAdmin
         .from('results')
-        .select('rank, tests_passed, total_tests, finish_time_sec, users(username)')
+        .select('rank, tests_passed, finish_time, users(username)')
         .eq('room_id', c.id)
         .eq('rank', 1)
         .limit(1);
@@ -713,8 +713,8 @@ async function getContests({ userId }) {
         winner = {
           username: topResult[0].users?.username || 'Winner',
           testsPassed: topResult[0].tests_passed,
-          totalTests: topResult[0].total_tests,
-          finishTimeSec: topResult[0].finish_time_sec
+          totalTests: 3,
+          finishTimeSec: topResult[0].finish_time
         };
       }
     }

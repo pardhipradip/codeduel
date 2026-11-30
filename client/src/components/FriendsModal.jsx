@@ -365,6 +365,17 @@ export default function FriendsModal({ isOpen, onClose, initialTab = 'friends' }
                                 View Contests →
                               </button>
                             )}
+                            {n.data?.subType === 'contest_ended' && n.data?.roomCode && (
+                              <button
+                                onClick={() => {
+                                  onClose();
+                                  navigate(`/results/${n.data.roomCode}`);
+                                }}
+                                className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300"
+                              >
+                                View Results →
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
