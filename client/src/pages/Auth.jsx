@@ -59,6 +59,8 @@ export default function Auth() {
         setError('Incorrect email or password. Please try again.');
       } else if (err.message.includes('User already registered')) {
         setError('An account with this email already exists. Try signing in!');
+      } else if (err.message.includes('Database error saving new user')) {
+        setError('That username is already taken. Please choose a different username.');
       } else {
         setError(err.message || 'Authentication failed. Please check your credentials.');
       }
