@@ -145,6 +145,14 @@ router.post('/respond', requireAuth, async (req, res) => {
       throw new Error('Friend request not found or unauthorized.');
     }
 
+    // Dismiss the receiver's pending friend_request notification
+    await supabaseAdmin
+      .from('notifications')
+      .update({ status: 'read' })
+      .eq('user_id', userId)
+      .eq('type', 'friend_request')
+      .eq('sender_id', updated.user_id);
+
     // If accepted, notify the original sender
     if (action === 'accept') {
       const { data: receiver } = await supabaseAdmin
@@ -171,7 +179,7 @@ router.post('/respond', requireAuth, async (req, res) => {
   }
 });
 
-// GET /api/notifications - List user's notifications
+// GET /api/notifications - List user's notifications with live contest status
 router.get('/notifications', requireAuth, async (req, res) => {
   try {
     const userId = req.user.id;
@@ -185,34 +193,110 @@ router.get('/notifications', requireAuth, async (req, res) => {
 
     if (error) throw error;
 
-    // Filter out expired/ended contest_invite notifications
-    const contestRoomIds = (notifications || [])
-      .filter(n => n.data?.subType === 'contest_invite' && n.data?.roomId)
-      .map(n => n.data.roomId);
+    // Fetch live room info for any contest notifications
+    const contestRoomIds = [...new Set(
+      (notifications || [])
+        .filter(n => (n.data?.subType === 'contest_invite' || n.data?.subType === 'contest_ended') && n.data?.roomId)
+        .map(n => n.data.roomId)
+    )];
 
-    let finishedRoomIds = new Set();
+    const roomMap = new Map();
     if (contestRoomIds.length > 0) {
       const { data: contestRooms } = await supabaseAdmin
         .from('rooms')
-        .select('id, status, scheduled_start, duration_min')
+        .select('id, code, title, status, scheduled_start, started_at, duration_min')
         .in('id', contestRoomIds);
 
-      const now = Date.now();
       for (const r of (contestRooms || [])) {
-        const startMs = r.scheduled_start ? new Date(r.scheduled_start).getTime() : 0;
-        const endMs = startMs + ((r.duration_min || 30) * 60 * 1000);
-        if (r.status === 'finished' || (startMs > 0 && now >= endMs)) {
-          finishedRoomIds.add(r.id);
-        }
+        roomMap.set(r.id, r);
       }
     }
 
-    const activeNotifications = (notifications || []).filter(n => {
-      if (n.data?.subType === 'contest_invite' && n.data?.roomId && finishedRoomIds.has(n.data.roomId)) {
-        return false;
+    // Track rooms that already have a contest_ended notification (read or unread)
+    const roomsWithEndedNotif = new Set(
+      (notifications || [])
+        .filter(n => n.data?.subType === 'contest_ended' && n.data?.roomId)
+        .map(n => n.data.roomId)
+    );
+
+    const now = Date.now();
+    const activeNotifications = [];
+    const seenContestKeys = new Set();
+
+    // Check which friend_request notifications are still pending
+    const friendReqIds = (notifications || [])
+      .filter(n => n.type === 'friend_request' && n.data?.friendshipId)
+      .map(n => n.data.friendshipId);
+
+    const pendingFriendshipSet = new Set();
+    if (friendReqIds.length > 0) {
+      const { data: pendingRows } = await supabaseAdmin
+        .from('friendships')
+        .select('id')
+        .in('id', friendReqIds)
+        .eq('status', 'pending');
+      for (const r of (pendingRows || [])) {
+        pendingFriendshipSet.add(r.id);
       }
-      return true;
-    });
+    }
+
+    for (const n of (notifications || [])) {
+      const subType = n.data?.subType;
+
+      // Remove dismissed/accepted/viewed notifications
+      if (
+        (subType === 'contest_ended' ||
+          subType === 'contest_invite' ||
+          n.type === 'friend_accepted' ||
+          n.type === 'friend_request') &&
+        n.status === 'read'
+      ) {
+        continue;
+      }
+
+      // Hide friend_request notification if the friendship is no longer pending
+      if (n.type === 'friend_request' && n.data?.friendshipId && !pendingFriendshipSet.has(n.data.friendshipId)) {
+        continue;
+      }
+
+      if ((subType === 'contest_invite' || subType === 'contest_ended') && n.data?.roomId) {
+        const dedupeKey = `${subType}:${n.data.roomId}`;
+        if (seenContestKeys.has(dedupeKey)) {
+          continue;
+        }
+        seenContestKeys.add(dedupeKey);
+
+        const room = roomMap.get(n.data.roomId);
+        if (room) {
+          const startMs = room.scheduled_start
+            ? new Date(room.scheduled_start).getTime()
+            : (room.started_at ? new Date(room.started_at).getTime() : 0);
+          const endMs = startMs > 0 ? startMs + ((room.duration_min || 30) * 60 * 1000) : 0;
+          const isEnded = room.status === 'finished' || (endMs > 0 && now >= endMs);
+
+          // Avoid duplicate invite + ended cards for the same room
+          if (subType === 'contest_invite' && isEnded && roomsWithEndedNotif.has(room.id)) {
+            continue;
+          }
+
+          activeNotifications.push({
+            ...n,
+            contestInfo: {
+              roomId: room.id,
+              roomCode: room.code,
+              title: room.title || n.data?.title || `Contest #${room.code}`,
+              status: isEnded ? 'finished' : (startMs > 0 && now >= startMs ? 'live' : 'waiting'),
+              startMs,
+              endMs,
+              durationMin: room.duration_min || 30
+            }
+          });
+          continue;
+        }
+      }
+
+      activeNotifications.push(n);
+    }
 
     return res.status(200).json({ notifications: activeNotifications });
   } catch (err) {
@@ -221,14 +305,29 @@ router.get('/notifications', requireAuth, async (req, res) => {
   }
 });
 
-// POST /api/notifications/:id/read - Mark notification as read
+// POST /api/notifications/:id/read - Mark notification as read (and any duplicates for same contest room)
 router.post('/notifications/:id/read', requireAuth, async (req, res) => {
   try {
+    const { data: notif } = await supabaseAdmin
+      .from('notifications')
+      .select('id, data')
+      .eq('id', req.params.id)
+      .eq('user_id', req.user.id)
+      .maybeSingle();
+
     await supabaseAdmin
       .from('notifications')
       .update({ status: 'read' })
       .eq('id', req.params.id)
       .eq('user_id', req.user.id);
+
+    if (notif?.data?.roomId) {
+      await supabaseAdmin
+        .from('notifications')
+        .update({ status: 'read' })
+        .eq('user_id', req.user.id)
+        .contains('data', { roomId: notif.data.roomId });
+    }
 
     return res.status(200).json({ success: true });
   } catch (err) {

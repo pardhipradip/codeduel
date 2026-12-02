@@ -198,6 +198,15 @@ async function getRoomDetails(code) {
     .select('user_id, role, ready, joined_at, violation_count, disqualified, users(username, rating)')
     .eq('room_id', room.id);
 
+  // Fetch self_aborted flags from violations
+  const { data: abortRows } = await supabaseAdmin
+    .from('violations')
+    .select('user_id')
+    .eq('room_id', room.id)
+    .eq('type', 'self_aborted');
+
+  const selfAbortedSet = new Set((abortRows || []).map(a => a.user_id));
+
   // Fetch linked questions
   const { data: roomQuestions } = await supabaseAdmin
     .from('room_questions')
@@ -216,6 +225,7 @@ async function getRoomDetails(code) {
       joinedAt: m.joined_at,
       violationCount: m.violation_count,
       disqualified: m.disqualified,
+      selfAborted: selfAbortedSet.has(m.user_id),
       isHost: m.user_id === room.host_id
     })),
     questions: (roomQuestions || []).map(rq => rq.questions)
@@ -567,8 +577,8 @@ async function createContest({
       anti_cheat: !!antiCheat,
       max_violations: parseInt(maxViolations) || 3,
       violation_action: violationAction,
-      require_fullscreen: !!requireFullscreen,
-      block_paste: !!blockPaste,
+      require_fullscreen: !!antiCheat && !!requireFullscreen,
+      block_paste: !!antiCheat && !!blockPaste,
       penalty_seconds: parseInt(penaltySeconds) || 60
     }])
     .select('*')
@@ -636,6 +646,79 @@ async function createContest({
 }
 
 /**
+ * Compute total joined players and currently active (in-exam) players for a contest.
+ * A player is no longer active if they are disqualified/aborted OR passed all test cases.
+ */
+async function getContestActivityCounts(roomId) {
+  const { data: members } = await supabaseAdmin
+    .from('room_members')
+    .select('user_id, disqualified')
+    .eq('room_id', roomId)
+    .eq('role', 'player');
+
+  const { data: subs } = await supabaseAdmin
+    .from('submissions')
+    .select('user_id, verdict, tests_passed, total_tests')
+    .eq('room_id', roomId);
+
+  const passedAllSet = new Set(
+    (subs || [])
+      .filter((s) => s.verdict === 'Accepted' && s.total_tests > 0 && s.tests_passed >= s.total_tests)
+      .map((s) => s.user_id)
+  );
+
+  const playerList = members || [];
+  const activeCount = playerList.filter(
+    (m) => !m.disqualified && !passedAllSet.has(m.user_id)
+  ).length;
+
+  return {
+    members: playerList,
+    participantCount: playerList.length,
+    activeCount
+  };
+}
+
+/**
+ * If a contest's 5-minute entry window has passed and 0 active students remain,
+ * finalize it immediately.
+ */
+async function checkAndAutoFinalizeContest(roomId) {
+  const { data: room } = await supabaseAdmin
+    .from('rooms')
+    .select('*')
+    .eq('id', roomId)
+    .eq('is_contest', true)
+    .single();
+
+  if (!room || room.status === 'finished') return false;
+
+  const now = Date.now();
+  const startMs = room.scheduled_start
+    ? new Date(room.scheduled_start).getTime()
+    : new Date(room.created_at).getTime();
+  const entryWindowMs = (room.entry_window_min || 5) * 60 * 1000;
+  const durationMs = (room.duration_min || 30) * 60 * 1000;
+  const entryCloseMs = startMs + entryWindowMs;
+  const endMs = startMs + durationMs;
+
+  const { activeCount } = await getContestActivityCounts(roomId);
+  if (now >= endMs || (now > entryCloseMs && activeCount === 0)) {
+    const { finalizeMatch } = require('./rankingService');
+    try {
+      await finalizeMatch(roomId);
+    } catch (e) {
+      await supabaseAdmin
+        .from('rooms')
+        .update({ status: 'finished', ended_at: new Date().toISOString() })
+        .eq('id', roomId);
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
  * Fetch all contests with auto-status transitions and 5-minute entry window state
  */
 async function getContests({ userId }) {
@@ -659,6 +742,12 @@ async function getContests({ userId }) {
     const endMs = startMs + durationMs;
     const entryCloseMs = startMs + entryWindowMs;
 
+    // Fetch participant count, active in-exam count & check if current user joined / ended exam
+    const { members, participantCount, activeCount } = await getContestActivityCounts(c.id);
+    const myMember = members.find(m => m.user_id === userId);
+    const hasJoined = Boolean(myMember);
+    const hasEndedExam = Boolean(myMember?.disqualified);
+
     let currentStatus = c.status;
 
     // Auto-transition waiting -> live
@@ -670,25 +759,19 @@ async function getContests({ userId }) {
         .eq('id', c.id);
     }
 
-    // Auto-transition waiting/live -> finished & finalize results
-    if (currentStatus !== 'finished' && now >= endMs) {
+    // Auto-finish contest after 5-minute entry window if NO active students remain giving the exam, OR at endMs
+    const noActiveStudentsAfterEntry = now > entryCloseMs && activeCount === 0;
+    if (currentStatus !== 'finished' && (now >= endMs || noActiveStudentsAfterEntry)) {
       currentStatus = 'finished';
       try {
         await finalizeMatch(c.id);
       } catch (e) {
-        await supabaseAdmin.from('rooms').update({ status: 'finished' }).eq('id', c.id);
+        await supabaseAdmin
+          .from('rooms')
+          .update({ status: 'finished', ended_at: new Date().toISOString() })
+          .eq('id', c.id);
       }
     }
-
-    // Fetch participant count & check if current user joined
-    const { data: members } = await supabaseAdmin
-      .from('room_members')
-      .select('user_id')
-      .eq('room_id', c.id)
-      .eq('role', 'player');
-
-    const participantCount = (members || []).length;
-    const hasJoined = (members || []).some(m => m.user_id === userId);
 
     // Fetch contest question title
     const { data: rq } = await supabaseAdmin
@@ -724,11 +807,13 @@ async function getContests({ userId }) {
       status: currentStatus,
       participantCount,
       hasJoined,
+      hasEndedExam,
       questionTitle: question?.title || 'Coding Challenge',
       questionDifficulty: question?.difficulty || 'Easy',
       entryOpen: currentStatus === 'live' && now >= startMs && now <= entryCloseMs,
       entryClosesAt: new Date(entryCloseMs).toISOString(),
       endsAt: new Date(endMs).toISOString(),
+      autoAbortedNoParticipants: currentStatus === 'finished' && participantCount === 0 && now > entryCloseMs,
       winner
     };
   }));
@@ -766,7 +851,7 @@ async function joinContest({ userId, roomId }) {
     throw new Error('This contest has not started yet.');
   }
 
-  // Check if student already joined within the 5-min window
+  // Single-entry enforcement: student cannot re-enter once joined or aborted
   const { data: existing } = await supabaseAdmin
     .from('room_members')
     .select('*')
@@ -775,7 +860,10 @@ async function joinContest({ userId, roomId }) {
     .single();
 
   if (existing) {
-    return { room: contest, member: existing };
+    if (existing.disqualified) {
+      throw new Error('You have already ended or been disqualified from this contest and cannot re-enter.');
+    }
+    throw new Error('Single-entry rule: You have already entered this contest once and cannot re-enter.');
   }
 
   // Enforce 5-minute entry window for new entrants
@@ -810,6 +898,51 @@ async function joinContest({ userId, roomId }) {
 }
 
 /**
+ * Student voluntarily ends/aborts their own exam (cannot re-enter, receives reduced marks)
+ */
+async function abortStudentExam({ userId, roomId }) {
+  const { data: room } = await supabaseAdmin
+    .from('rooms')
+    .select('id, code')
+    .eq('id', roomId)
+    .single();
+
+  if (!room) {
+    throw new Error('Contest not found.');
+  }
+
+  const { data: updated, error } = await supabaseAdmin
+    .from('room_members')
+    .update({ disqualified: true })
+    .eq('room_id', roomId)
+    .eq('user_id', userId)
+    .select('*')
+    .single();
+
+  if (error || !updated) {
+    throw new Error('Failed to end exam.');
+  }
+
+  // Record self_aborted marker in violations table (ignore if constraint rejects custom type)
+  try {
+    await supabaseAdmin
+      .from('violations')
+      .insert([{
+        room_id: roomId,
+        user_id: userId,
+        type: 'self_aborted',
+        duration_ms: 0
+      }]);
+  } catch (e) {
+    // Ignore if DB check constraint restricts type enum
+  }
+
+  const contestAutoEnded = await checkAndAutoFinalizeContest(roomId);
+
+  return { success: true, roomCode: room.code, userId, selfAborted: true, contestAutoEnded };
+}
+
+/**
  * Admin manually cancels a student's contest/match due to tab switching / violations
  */
 async function cancelStudent({ hostId, roomId, targetUserId }) {
@@ -835,7 +968,9 @@ async function cancelStudent({ hostId, roomId, targetUserId }) {
     throw new Error('Failed to cancel student test.');
   }
 
-  return { success: true, roomCode: room.code, targetUserId, disqualified: true };
+  const contestAutoEnded = await checkAndAutoFinalizeContest(roomId);
+
+  return { success: true, roomCode: room.code, targetUserId, disqualified: true, contestAutoEnded };
 }
 
 /**
@@ -879,6 +1014,8 @@ module.exports = {
   createContest,
   getContests,
   joinContest,
+  abortStudentExam,
   cancelStudent,
-  getRoomViolations
+  getRoomViolations,
+  checkAndAutoFinalizeContest
 };

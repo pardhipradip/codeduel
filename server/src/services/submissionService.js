@@ -121,6 +121,16 @@ async function submitSolution({ userId, roomId, questionId, sourceCode, language
     console.error('[submissionService] Failed to save submission:', saveError);
   }
 
+  // If this was a contest and all tests passed (student auto-exits), check if 0 active students remain after 5 min
+  if (roomId && verdict === 'Accepted' && regularTests.length > 0 && regularPassed >= regularTests.length) {
+    try {
+      const { checkAndAutoFinalizeContest } = require('./roomService');
+      await checkAndAutoFinalizeContest(roomId);
+    } catch (e) {
+      // Non-fatal
+    }
+  }
+
   return {
     submissionId: savedSubmission?.id,
     verdict,

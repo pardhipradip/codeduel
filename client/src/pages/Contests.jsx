@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { supabase } from '../lib/supabaseClient';
 
 export default function Contests() {
   const { isAdmin } = useAuth();
@@ -28,27 +29,40 @@ export default function Contests() {
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
 
-  const fetchContests = async () => {
+  const fetchContests = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError('');
       const data = await apiRequest('/api/rooms/contests');
       setContests(data.contests || []);
     } catch (err) {
       console.error('Failed to load contests:', err);
-      setError(err.message || 'Could not load contests.');
+      if (!silent) setError(err.message || 'Could not load contests.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchContests();
-    const poll = setInterval(fetchContests, 15000);
+    fetchContests(false);
+    const poll = setInterval(() => fetchContests(true), 3000);
     const tick = setInterval(() => setNow(Date.now()), 1000);
+
+    const channelId = `contests-live:${Math.random().toString(36).slice(2, 8)}`;
+    const rtChannel = supabase
+      .channel(channelId)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, () => {
+        fetchContests(true);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'room_members' }, () => {
+        fetchContests(true);
+      })
+      .subscribe();
+
     return () => {
       clearInterval(poll);
       clearInterval(tick);
+      supabase.removeChannel(rtChannel);
     };
   }, []);
 
@@ -264,7 +278,21 @@ export default function Contests() {
                         >
                           <Eye className="w-4 h-4" /> Monitor Live Contest
                         </Link>
-                      ) : contest.hasJoined || entryOpen ? (
+                      ) : contest.hasEndedExam ? (
+                        <button
+                          disabled
+                          className="w-full py-2.5 bg-red-950/40 border border-red-900/50 text-red-400 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-not-allowed"
+                        >
+                          <Lock className="w-3.5 h-3.5" /> Exam Ended (Cannot Re-Enter)
+                        </button>
+                      ) : contest.hasJoined ? (
+                        <button
+                          disabled
+                          className="w-full py-2.5 bg-slate-800/70 border border-slate-700 text-slate-400 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-not-allowed"
+                        >
+                          <Lock className="w-3.5 h-3.5" /> Already Entered (Single Entry Only)
+                        </button>
+                      ) : entryOpen ? (
                         <button
                           onClick={() => handleJoinContest(contest)}
                           disabled={joiningId === contest.id}
@@ -275,7 +303,7 @@ export default function Contests() {
                           ) : (
                             <>
                               <Play className="w-4 h-4 fill-white" />
-                              {contest.hasJoined ? 'Re-Enter Contest Arena' : 'Join Contest Now'}
+                              Join Contest Now
                             </>
                           )}
                         </button>
@@ -288,12 +316,19 @@ export default function Contests() {
                         </button>
                       )
                     ) : (
-                      <Link
-                        to={`/results/${contest.code}`}
-                        className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-md shadow-indigo-600/20 transition-colors"
-                      >
-                        <CheckCircle2 className="w-4 h-4" /> View Final Rankings & Winner
-                      </Link>
+                      <div className="space-y-2">
+                        {contest.autoAbortedNoParticipants && (
+                          <p className="text-[11px] font-semibold text-amber-400 text-center">
+                            ⚠️ Auto-Aborted (0 students joined in 5 min)
+                          </p>
+                        )}
+                        <Link
+                          to={`/results/${contest.code}`}
+                          className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-md shadow-indigo-600/20 transition-colors"
+                        >
+                          <CheckCircle2 className="w-4 h-4" /> View Final Rankings & Winner
+                        </Link>
+                      </div>
                     )}
                   </div>
                 </div>

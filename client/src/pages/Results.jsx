@@ -127,15 +127,11 @@ export default function Results() {
         {/* Header Navigation */}
         <div className="flex items-center justify-between">
           <Link
-            to="/lobby"
+            to="/contests"
             className="text-xs text-slate-400 hover:text-white flex items-center gap-1.5 transition-colors"
           >
-            <ArrowLeft className="w-4 h-4" /> Back to Lobby
+            <ArrowLeft className="w-4 h-4" /> Back to Contests
           </Link>
-
-          <span className="font-mono text-xs text-indigo-400 bg-indigo-950/80 border border-indigo-800/60 px-3 py-1 rounded-lg">
-            Duel Room #{code}
-          </span>
         </div>
 
         {/* Victory / Defeat Hero Banner */}
@@ -145,13 +141,23 @@ export default function Results() {
           </div>
 
           <h1 className="text-3xl md:text-5xl font-black text-white mb-2">
-            {myResult?.rank === 1 ? 'VICTORY!' : 'MATCH CONCLUDED'}
+            {isAdmin
+              ? (resultsData?.room?.title || 'CONTEST RESULTS')
+              : myResult?.rank === 1 && myResult?.testsPassed > 0
+              ? 'VICTORY!'
+              : 'CONTEST CONCLUDED'}
           </h1>
 
           <p className="text-sm text-slate-400 max-w-md mx-auto mb-6">
-            {myResult?.rank === 1
-              ? 'Congratulations! You solved the challenges with the highest score and claimed 1st place.'
-              : `${winner?.username || 'Opponent'} secured 1st place. Check your rating update and breakdown below.`}
+            {results.length === 0
+              ? 'Contest Auto-Aborted: No students joined within the 5-minute entry window.'
+              : !winner
+              ? 'No student submissions were recorded for this contest.'
+              : !isAdmin && myResult?.rank === 1 && myResult?.testsPassed > 0
+              ? 'Congratulations! You solved the challenge with the highest score and claimed 1st place.'
+              : winner.testsPassed > 0
+              ? `🏆 ${winner.username} secured 1st place (${winner.testsPassed}/3 tests passed).`
+              : 'Contest concluded. Final participant standings and rating updates are listed below.'}
           </p>
 
           {/* Rating Change Pill */}
@@ -197,7 +203,13 @@ export default function Results() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-mono">
-              {results.map((r) => {
+              {results.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-slate-500 font-sans">
+                    No student participants or submissions found for this contest.
+                  </td>
+                </tr>
+              ) : results.map((r) => {
                 const isMe = r.userId === user?.id;
                 return (
                   <tr
@@ -211,6 +223,9 @@ export default function Results() {
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-white text-xs">
                           {r.username} {isMe && '(You)'}
+                        </span>
+                        <span className="text-[10px] font-mono text-indigo-400 bg-indigo-950/60 px-1.5 py-0.5 rounded border border-indigo-800/40">
+                          {r.currentRating}
                         </span>
                         {!isAdmin && !isMe && (
                           <button

@@ -116,6 +116,7 @@ export default function Arena() {
   // Anti-Cheat Engine State
   const [violationCount, setViolationCount] = useState(0);
   const [disqualified, setDisqualified] = useState(false);
+  const [selfAborted, setSelfAborted] = useState(false);
   const [disqualifiedModalClosed, setDisqualifiedModalClosed] = useState(false);
   const [antiCheatWarning, setAntiCheatWarning] = useState({
     show: false,
@@ -128,6 +129,7 @@ export default function Arena() {
 
   // Debounced snapshot broadcaster ref
   const broadcastTimeoutRef = useRef(null);
+  const mainChannelRef = useRef(null);
 
   // 1. Fetch Room, Question & Leaderboard
   const loadRoomState = async () => {
@@ -149,10 +151,13 @@ export default function Arena() {
       const lbData = await apiRequest(`/api/rooms/${data.room.id}/leaderboard`);
       setLeaderboard(lbData.leaderboard || []);
 
-      // Check current user member status (disqualification / violation count)
+      // Check current user member status (disqualification / self-abort / violation count)
       const myMember = data.room.members?.find(m => m.userId === user?.id);
       if (myMember?.disqualified) {
         setDisqualified(true);
+      }
+      if (myMember?.selfAborted) {
+        setSelfAborted(true);
       }
       if (myMember?.violationCount) {
         setViolationCount(myMember.violationCount);
@@ -250,11 +255,38 @@ export default function Arena() {
       .on('broadcast', { event: 'violation_alert' }, ({ payload }) => {
         setRecentNotification(`⚠️ Strike #${payload.strikeCount}/${payload.maxViolations} on ${payload.username} (${payload.type})`);
         setTimeout(() => setRecentNotification(''), 4500);
+        // Real-time zero-latency update of strike count on inspector
+        setRoom(prev => {
+          if (!prev || !prev.members) return prev;
+          return {
+            ...prev,
+            members: prev.members.map(m =>
+              m.userId === payload.userId
+                ? {
+                    ...m,
+                    violationCount: payload.strikeCount,
+                    disqualified: payload.strikeCount >= (payload.maxViolations || 3)
+                  }
+                : m
+            )
+          };
+        });
         loadRoomState();
       })
       .on('broadcast', { event: 'player_disqualified' }, ({ payload }) => {
         setRecentNotification(`🚫 ${payload.username} has been DISQUALIFIED for anti-cheat violations!`);
         setTimeout(() => setRecentNotification(''), 5500);
+        setRoom(prev => {
+          if (!prev || !prev.members) return prev;
+          return {
+            ...prev,
+            members: prev.members.map(m =>
+              m.userId === payload.userId
+                ? { ...m, disqualified: true }
+                : m
+            )
+          };
+        });
         if (payload.userId === user?.id) {
           setDisqualified(true);
         }
@@ -263,12 +295,50 @@ export default function Arena() {
       .on('broadcast', { event: 'student_cancelled' }, ({ payload }) => {
         setRecentNotification(`🚫 ${payload.username}'s contest was cancelled by Admin due to tab switching!`);
         setTimeout(() => setRecentNotification(''), 5500);
+        setRoom(prev => {
+          if (!prev || !prev.members) return prev;
+          return {
+            ...prev,
+            members: prev.members.map(m =>
+              m.userId === payload.userId
+                ? { ...m, disqualified: true }
+                : m
+            )
+          };
+        });
         if (payload.userId === user?.id) {
           setDisqualified(true);
         }
         loadRoomState();
       })
+      .on('broadcast', { event: 'student_aborted' }, ({ payload }) => {
+        setRecentNotification(`⚠️ ${payload.username} ended their exam by themselves!`);
+        setTimeout(() => setRecentNotification(''), 6000);
+        setRoom(prev => {
+          if (!prev || !prev.members) return prev;
+          return {
+            ...prev,
+            members: prev.members.map(m =>
+              m.userId === payload.userId
+                ? { ...m, disqualified: true, selfAborted: true }
+                : m
+            )
+          };
+        });
+        if (payload.userId === user?.id) {
+          setSelfAborted(true);
+          setDisqualified(true);
+        }
+        loadRoomState();
+      })
       .subscribe();
+
+    mainChannelRef.current = mainChannel;
+
+    // Background poll room state and leaderboard every 2.5s for real-time inspector updates
+    const pollInterval = setInterval(() => {
+      loadRoomState();
+    }, 2500);
 
     // Private code watching channel (For host and spectators)
     const watchChannel = supabase
@@ -284,10 +354,20 @@ export default function Arena() {
       .subscribe();
 
     return () => {
+      clearInterval(pollInterval);
       supabase.removeChannel(mainChannel);
       supabase.removeChannel(watchChannel);
     };
   }, [code, room?.id]);
+
+  const broadcastRoomEvent = (event, payload) => {
+    const ch = mainChannelRef.current || supabase.channel(`room:${code}`);
+    ch.send({
+      type: 'broadcast',
+      event,
+      payload
+    });
+  };
 
   // 4. Debounced Code Streaming (Players broadcast snapshot every 1.5 seconds)
   const currentMember = room?.members?.find(m => m.userId === user?.id);
@@ -326,14 +406,10 @@ export default function Arena() {
 
       if (res.disqualified) {
         setDisqualified(true);
-        supabase.channel(`room:${code}`).send({
-          type: 'broadcast',
-          event: 'player_disqualified',
-          payload: {
-            userId: user.id,
-            username: currentMember?.username || 'Contestant',
-            reason: 'Exceeded maximum anti-cheat strikes'
-          }
+        broadcastRoomEvent('player_disqualified', {
+          userId: user.id,
+          username: currentMember?.username || 'Contestant',
+          reason: 'Exceeded maximum anti-cheat strikes'
         });
       } else {
         setAntiCheatWarning({
@@ -346,16 +422,12 @@ export default function Arena() {
           setAntiCheatWarning(prev => ({ ...prev, show: false }));
         }, 5000);
 
-        supabase.channel(`room:${code}`).send({
-          type: 'broadcast',
-          event: 'violation_alert',
-          payload: {
-            userId: user.id,
-            username: currentMember?.username || 'Contestant',
-            type,
-            strikeCount: res.violationCount,
-            maxViolations: res.maxViolations
-          }
+        broadcastRoomEvent('violation_alert', {
+          userId: user.id,
+          username: currentMember?.username || 'Contestant',
+          type,
+          strikeCount: res.violationCount,
+          maxViolations: res.maxViolations
         });
       }
 
@@ -505,6 +577,18 @@ export default function Arena() {
       if (room.is_contest) {
         if (!data.samplePassed) {
           setError('Submission not accepted: Your code must pass the sample (Run) test case first!');
+        } else if (data.verdict === 'Accepted' && data.testsPassed === data.totalTests && data.totalTests > 0) {
+          // Passed ALL test cases: unlock exam lock, exit fullscreen, and auto-exit student from contest
+          setMatchEnded(true);
+          if (document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
+          }
+          setRecentNotification(
+            `🎉 All ${data.totalTests}/${data.totalTests} test cases passed! Submission locked in. Exiting exam...`
+          );
+          setTimeout(() => {
+            navigate('/contests');
+          }, 1800);
         } else if (data.contestAccepted) {
           setRecentNotification(
             `✅ Submission Recorded (${data.testsPassed}/${data.totalTests} tests passed). Rankings will be published after the contest ends.`
@@ -620,6 +704,66 @@ export default function Arena() {
     }
   };
 
+  // Student Exam Lock: Back-button block + Unload guard + gesture-based Fullscreen (when required)
+  useEffect(() => {
+    const isActiveStudent = !isAdmin && !isHost && isPlayer && !matchEnded && !disqualified;
+    if (!isActiveStudent) return;
+
+    // Trigger browser fullscreen on first user gesture when fullscreen is required
+    const handleFirstGesture = () => {
+      if (room?.anti_cheat && room?.require_fullscreen && !document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      }
+    };
+
+    // Block browser Back button during active exam
+    window.history.pushState(null, '', window.location.href);
+    const handlePopState = () => {
+      window.history.pushState(null, '', window.location.href);
+      setRecentNotification('⚠️ Exam in progress: Use "End Exam" on top-right to leave.');
+      setTimeout(() => setRecentNotification(''), 4000);
+    };
+
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    window.addEventListener('pointerdown', handleFirstGesture, { once: true });
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [isAdmin, isHost, isPlayer, matchEnded, disqualified, room?.anti_cheat, room?.require_fullscreen]);
+
+  const handleAbortExam = async () => {
+    if (!room?.id) return;
+    const confirmed = window.confirm(
+      'Are you sure you want to End Exam now?\n\nYou will receive reduced marks (-16 Elo penalty) and you CANNOT re-enter this contest.'
+    );
+    if (!confirmed) return;
+
+    try {
+      await apiRequest(`/api/rooms/${room.id}/abort-exam`, { method: 'POST' });
+      broadcastRoomEvent('student_aborted', {
+        userId: user?.id,
+        username: currentMember?.username || 'Student'
+      });
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+      setSelfAborted(true);
+      setDisqualified(true);
+      loadRoomState();
+    } catch (err) {
+      setError(err.message || 'Failed to end exam.');
+    }
+  };
+
   // Format timer MM:SS
   const formatTimer = (seconds) => {
     if (seconds === null) return '--:--';
@@ -641,7 +785,7 @@ export default function Arena() {
   const players = room?.members?.filter(m => m.role === 'player') || [];
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col overflow-hidden">
+    <div className={`${!isAdmin && !isHost ? 'fixed inset-0 z-50' : 'min-h-screen'} bg-slate-950 text-slate-100 flex flex-col overflow-hidden`}>
       
       {/* Top Combat Bar */}
       <header className="bg-slate-900 border-b border-slate-800 px-6 py-2.5 flex items-center justify-between gap-4">
@@ -716,8 +860,19 @@ export default function Arena() {
 
           {/* Role Pill */}
           <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/30">
-            {isSpectator ? 'Spectator' : isHost ? 'Host' : 'Duelist'}
+            {isHost || isAdmin ? 'Admin Monitor' : 'Student Exam'}
           </span>
+
+          {/* Top-Right End Exam Button (Students Only) */}
+          {!isAdmin && !isHost && isPlayer && !matchEnded && !disqualified && (
+            <button
+              onClick={handleAbortExam}
+              className="px-3.5 py-1.5 bg-red-600 hover:bg-red-500 text-white text-xs font-bold rounded-lg shadow-md shadow-red-600/30 transition-colors flex items-center gap-1.5"
+            >
+              <StopCircle className="w-3.5 h-3.5" />
+              End Exam
+            </button>
+          )}
         </div>
       </header>
 
@@ -764,9 +919,13 @@ export default function Arena() {
               <ShieldAlert className="w-8 h-8 text-red-400 animate-pulse" />
             </div>
             <div>
-              <h2 className="text-xl font-black text-white">Contest Ended Due to Tab Switching</h2>
+              <h2 className="text-xl font-black text-white">
+                {selfAborted ? 'Exam Ended Early' : 'Contest Ended Due to Tab Switching'}
+              </h2>
               <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-                Your contest session was cancelled due to tab switching / anti-cheat violations ({room?.max_violations || 3} max strikes). Your solution editor has been locked.
+                {selfAborted
+                  ? 'You ended your exam early. Reduced marks (-16 Elo penalty) apply and you cannot re-enter this contest.'
+                  : `Your contest session was cancelled due to tab switching / anti-cheat violations (${room?.max_violations || 3} max strikes). Your solution editor has been locked.`}
               </p>
             </div>
             <div className="pt-2 flex flex-col gap-2">
@@ -782,7 +941,7 @@ export default function Arena() {
       )}
 
       {/* Main Arena Workspace */}
-      {isAdmin ? (
+      {(isAdmin || isHost) ? (
         <div className="flex-1 p-6 md:p-8 max-w-6xl w-full mx-auto space-y-6 overflow-y-auto">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/70 border border-slate-800 p-5 rounded-2xl">
             <div>
@@ -824,7 +983,11 @@ export default function Arena() {
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-white">{p.username}</span>
-                          {p.disqualified ? (
+                          {p.selfAborted ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-700 font-bold">
+                              Ended Exam by Self
+                            </span>
+                          ) : p.disqualified ? (
                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-950/80 text-red-400 border border-red-800 font-bold">
                               Cancelled
                             </span>
@@ -850,10 +1013,9 @@ export default function Arena() {
                                 method: 'POST',
                                 body: JSON.stringify({ targetUserId: p.userId })
                               });
-                              supabase.channel(`room:${code}`).send({
-                                type: 'broadcast',
-                                event: 'student_cancelled',
-                                payload: { userId: p.userId, username: p.username }
+                              broadcastRoomEvent('student_cancelled', {
+                                userId: p.userId,
+                                username: p.username
                               });
                               loadRoomState();
                             }
@@ -906,42 +1068,24 @@ export default function Arena() {
           
           {/* Editor Header Bar */}
           <div className="bg-slate-900 border-b border-slate-800 px-4 py-2 flex items-center justify-between">
-            {isSpectator ? (
-              <div className="flex items-center gap-2">
-                <Eye className="w-4 h-4 text-slate-400" />
-                <span className="text-xs text-slate-300 font-bold">Watch Contestant:</span>
-                <select
-                  value={spectatingUserId || ''}
-                  onChange={(e) => setSpectatingUserId(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 text-white text-xs rounded-lg px-2 py-1 font-semibold"
-                >
-                  {players.map(p => (
-                    <option key={p.userId} value={p.userId}>
-                      {p.username} ({p.rating})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-400 font-semibold">Language:</span>
-                <select
-                  value={language}
-                  onChange={(e) => {
-                    setLanguage(e.target.value);
-                    setSourceCode(STARTER_TEMPLATES[e.target.value]);
-                  }}
-                  disabled={matchEnded}
-                  className="bg-slate-950 border border-slate-800 text-white text-xs font-semibold rounded-lg px-2.5 py-1"
-                >
-                  <option value="python">Python (3.8.1)</option>
-                  <option value="c">C (GCC 9.2)</option>
-                  <option value="cpp">C++ (G++ 9.2)</option>
-                </select>
-              </div>
-            )}
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-slate-400 font-semibold">Language:</span>
+              <select
+                value={language}
+                onChange={(e) => {
+                  setLanguage(e.target.value);
+                  setSourceCode(STARTER_TEMPLATES[e.target.value]);
+                }}
+                disabled={matchEnded}
+                className="bg-slate-950 border border-slate-800 text-white text-xs font-semibold rounded-lg px-2.5 py-1"
+              >
+                <option value="python">Python (3.8.1)</option>
+                <option value="c">C (GCC 9.2)</option>
+                <option value="cpp">C++ (G++ 9.2)</option>
+              </select>
+            </div>
 
-            {!isSpectator && !matchEnded && (
+            {!matchEnded && (
               <button
                 onClick={() => setSourceCode(STARTER_TEMPLATES[language])}
                 className="text-xs text-slate-400 hover:text-white flex items-center gap-1"
@@ -955,13 +1099,13 @@ export default function Arena() {
           <div 
             className="flex-1 min-h-[300px] border-b border-slate-800 relative"
             onPaste={(e) => {
-              if (room?.block_paste && isPlayer && !matchEnded && !disqualified) {
+              if (room?.anti_cheat && room?.block_paste && isPlayer && !matchEnded && !disqualified) {
                 e.preventDefault();
                 reportViolation('paste', 0);
               }
             }}
             onKeyDownCapture={(e) => {
-              if (room?.block_paste && isPlayer && !matchEnded && !disqualified) {
+              if (room?.anti_cheat && room?.block_paste && isPlayer && !matchEnded && !disqualified) {
                 if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
                   e.preventDefault();
                   e.stopPropagation();
@@ -973,18 +1117,14 @@ export default function Arena() {
             <Editor
               height="100%"
               language={language === 'c' || language === 'cpp' ? 'cpp' : 'python'}
-              value={
-                isSpectator || (disqualified && disqualifiedModalClosed)
-                  ? spectatorCodeMap[spectatingUserId] || '# Watching match...'
-                  : sourceCode
-              }
+              value={sourceCode}
               onChange={handleCodeChange}
               theme="vs-dark"
               options={{
                 fontSize: 13,
                 fontFamily: 'Fira Code, Menlo, Monaco, monospace',
                 minimap: { enabled: false },
-                readOnly: isSpectator || matchEnded || disqualified,
+                readOnly: matchEnded || disqualified,
                 automaticLayout: true
               }}
             />
@@ -1126,7 +1266,11 @@ export default function Arena() {
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-white">{p.username}</span>
-                          {p.disqualified ? (
+                          {p.selfAborted ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-700 font-bold">
+                              Ended Exam by Self
+                            </span>
+                          ) : p.disqualified ? (
                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-950/80 text-red-400 border border-red-800 font-bold">
                               Cancelled
                             </span>
@@ -1151,10 +1295,9 @@ export default function Arena() {
                                 method: 'POST',
                                 body: JSON.stringify({ targetUserId: p.userId })
                               });
-                              supabase.channel(`room:${code}`).send({
-                                type: 'broadcast',
-                                event: 'student_cancelled',
-                                payload: { userId: p.userId, username: p.username }
+                              broadcastRoomEvent('student_cancelled', {
+                                userId: p.userId,
+                                username: p.username
                               });
                               loadRoomState();
                             }

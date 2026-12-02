@@ -72,29 +72,57 @@ function calculateEloChanges(players) {
 /**
  * Finalize match: compute ranks, Elo changes, badges, and persist results
  */
+const finalizingRooms = new Set();
+
 async function finalizeMatch(roomId) {
-  // 1. Fetch room details
-  const { data: room, error: roomError } = await supabaseAdmin
-    .from('rooms')
-    .select('*')
-    .eq('id', roomId)
-    .single();
-
-  if (roomError || !room) {
-    throw new Error('Room not found.');
-  }
-
-  // Check if already finalized to avoid double-updating Elo/Wins
-  const { data: existingResults } = await supabaseAdmin
-    .from('results')
-    .select('id')
-    .eq('room_id', roomId)
-    .limit(1);
-
-  if (room.status === 'finished' && existingResults && existingResults.length > 0) {
+  if (finalizingRooms.has(roomId)) {
     const standings = await getLiveLeaderboard(roomId);
     return { standings, eloChanges: {}, alreadyFinalized: true };
   }
+
+  finalizingRooms.add(roomId);
+  try {
+    // 1. Fetch room details
+    const { data: room, error: roomError } = await supabaseAdmin
+      .from('rooms')
+      .select('*')
+      .eq('id', roomId)
+      .single();
+
+    if (roomError || !room) {
+      throw new Error('Room not found.');
+    }
+
+    // Check if already finalized to avoid double-updating Elo/Wins
+    const { data: existingResults } = await supabaseAdmin
+      .from('results')
+      .select('id')
+      .eq('room_id', roomId)
+      .limit(1);
+
+    if (existingResults && existingResults.length > 0) {
+      if (room.status !== 'finished') {
+        await supabaseAdmin.from('rooms').update({ status: 'finished' }).eq('id', roomId);
+      }
+      const standings = await getLiveLeaderboard(roomId);
+      return { standings, eloChanges: {}, alreadyFinalized: true };
+    }
+
+    // Atomically claim room transition so concurrent callers cannot double-finalize
+    if (room.status !== 'finished') {
+      const { data: claimedRoom } = await supabaseAdmin
+        .from('rooms')
+        .update({ status: 'finished', ended_at: new Date().toISOString() })
+        .eq('id', roomId)
+        .neq('status', 'finished')
+        .select('id')
+        .maybeSingle();
+
+      if (!claimedRoom) {
+        const standings = await getLiveLeaderboard(roomId);
+        return { standings, eloChanges: {}, alreadyFinalized: true };
+      }
+    }
 
   // 2. Compute final standings from submissions
   const standings = await getLiveLeaderboard(roomId);
@@ -110,8 +138,15 @@ async function finalizeMatch(roomId) {
   const achievementsToAward = [];
 
   for (const player of standings) {
-    const delta = eloChanges[player.userId] || 0;
-    const isWinner = player.rank === 1 && !player.disqualified && player.testsPassed > 0;
+    const isAbortedOrDisqualified = Boolean(player.disqualified);
+    // Any student who aborted/ended exam early or was disqualified gets reduced marks (-16 penalty)
+    const delta = isAbortedOrDisqualified
+      ? Math.min(eloChanges[player.userId] || 0, -16)
+      : (eloChanges[player.userId] || 0);
+    const isWinner =
+      !isAbortedOrDisqualified &&
+      player.rank === 1 &&
+      (player.testsPassed > 0 || standings.length > 1);
 
     // Fetch current user stats
     const { data: currentUser } = await supabaseAdmin
@@ -126,7 +161,9 @@ async function finalizeMatch(roomId) {
 
     const newRating = Math.max(100, currentRating + delta);
     const newWins = isWinner ? currentWins + 1 : currentWins;
-    const newLosses = !isWinner && player.rank > 1 ? currentLosses + 1 : currentLosses;
+    const newLosses = isAbortedOrDisqualified || (!isWinner && player.rank > 1)
+      ? currentLosses + 1
+      : currentLosses;
 
     // Update users table
     await supabaseAdmin
@@ -168,7 +205,7 @@ async function finalizeMatch(roomId) {
     }
 
     // Check Badge: "Efficiency Master"
-    if (!player.disqualified && player.testsPassed >= 1 && player.efficiencyScore <= 20) {
+    if (!player.disqualified && player.efficiencyScore > 0 && player.efficiencyScore <= 20) {
       achievementsToAward.push({
         user_id: player.userId,
         badge: 'Efficiency Master'
@@ -243,15 +280,18 @@ async function finalizeMatch(roomId) {
     })),
     eloChanges
   };
+  } finally {
+    finalizingRooms.delete(roomId);
+  }
 }
 
 /**
- * Fetch results for a finished room
+ * Fetch results for a finished room (or auto-finalize if ended)
  */
 async function getRoomResults(roomCode) {
   const { data: room, error: roomError } = await supabaseAdmin
     .from('rooms')
-    .select('id, code, language, duration_min, status, started_at, created_at')
+    .select('id, code, title, is_contest, language, duration_min, status, started_at, scheduled_start, created_at')
     .eq('code', roomCode.toUpperCase())
     .single();
 
@@ -259,20 +299,8 @@ async function getRoomResults(roomCode) {
     throw new Error('Room not found.');
   }
 
-  // Check if already finalized to avoid double-updating Elo/Wins
-  const { data: existingResults } = await supabaseAdmin
-    .from('results')
-    .select('id')
-    .eq('room_id', roomId)
-    .limit(1);
-
-  if (room.status === 'finished' && existingResults && existingResults.length > 0) {
-    const standings = await getLiveLeaderboard(roomId);
-    return { standings, eloChanges: {}, alreadyFinalized: true };
-  }
-
   // Fetch results table rows
-  const { data: results, error: resError } = await supabaseAdmin
+  let { data: results, error: resError } = await supabaseAdmin
     .from('results')
     .select('*, users(username, rating)')
     .eq('room_id', room.id)
@@ -280,9 +308,55 @@ async function getRoomResults(roomCode) {
 
   if (resError) throw resError;
 
+  // If no results persisted yet and room is finished or past end time, finalize now
+  const startMs = room.scheduled_start
+    ? new Date(room.scheduled_start).getTime()
+    : (room.started_at ? new Date(room.started_at).getTime() : 0);
+  const endMs = startMs > 0 ? startMs + ((room.duration_min || 30) * 60 * 1000) : 0;
+  const isTimeExpired = endMs > 0 && Date.now() >= endMs;
+
+  if ((!results || results.length === 0) && (room.status === 'finished' || isTimeExpired)) {
+    await finalizeMatch(room.id);
+    const refreshed = await supabaseAdmin
+      .from('results')
+      .select('*, users(username, rating)')
+      .eq('room_id', room.id)
+      .order('rank', { ascending: true });
+    results = refreshed.data || [];
+  }
+
+  // Fallback to live leaderboard if still no persisted rows
+  if (!results || results.length === 0) {
+    const standings = await getLiveLeaderboard(room.id);
+    return {
+      room,
+      results: standings.map(s => ({
+        userId: s.userId,
+        username: s.username,
+        currentRating: s.rating || 1000,
+        rank: s.rank,
+        testsPassed: s.testsPassed,
+        efficiency: s.efficiencyScore < 9000 ? s.efficiencyScore : 0,
+        finishTime: s.finishTimeSec < 900000 ? s.finishTimeSec : 0,
+        violations: s.violationCount || 0,
+        ratingChange: 0,
+        created_at: new Date().toISOString()
+      }))
+    };
+  }
+
+  // Deduplicate results by user_id in case legacy rows exist
+  const seenUsers = new Set();
+  const uniqueResults = [];
+  for (const r of results) {
+    if (seenUsers.has(r.user_id)) continue;
+    seenUsers.add(r.user_id);
+    uniqueResults.push(r);
+  }
+
   return {
     room,
-    results: (results || []).map(r => ({
+    results: uniqueResults.map(r => ({
       userId: r.user_id,
       username: r.users?.username || 'Duelist',
       currentRating: r.users?.rating || 1000,

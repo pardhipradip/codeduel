@@ -17,13 +17,14 @@ import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabaseClient';
 import CountdownModal from './CountdownModal';
 
-export default function FriendsModal({ isOpen, onClose, initialTab = 'friends' }) {
+export default function FriendsModal({ isOpen, onClose, initialTab = 'friends', onNotificationsUpdated }) {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [friends, setFriends] = useState([]);
   const [pendingRequests, setPendingRequests] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
+  const [now, setNow] = useState(Date.now());
 
   // Countdown state
   const [countdownActive, setCountdownActive] = useState(false);
@@ -52,11 +53,55 @@ export default function FriendsModal({ isOpen, onClose, initialTab = 'friends' }
   };
 
   useEffect(() => {
-    if (isOpen) {
-      setActiveTab(initialTab);
-      loadData();
+    if (!isOpen) return;
+    setActiveTab(initialTab);
+    loadData();
+
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    const poll = setInterval(loadData, 5000);
+
+    const channel = user
+      ? supabase
+          .channel(`modal-notifs:${user.id}`)
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
+            () => {
+              loadData();
+            }
+          )
+          .subscribe()
+      : null;
+
+    return () => {
+      clearInterval(tick);
+      clearInterval(poll);
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [isOpen, initialTab, user?.id]);
+
+  const formatTimer = (targetMs) => {
+    const diff = Math.max(0, Math.floor((targetMs - now) / 1000));
+    const hrs = Math.floor(diff / 3600);
+    const mins = Math.floor((diff % 3600) / 60);
+    const secs = diff % 60;
+    const mStr = mins < 10 ? `0${mins}` : `${mins}`;
+    const sStr = secs < 10 ? `0${secs}` : `${secs}`;
+    return hrs > 0 ? `${hrs}:${mStr}:${sStr}` : `${mStr}:${sStr}`;
+  };
+
+  const handleViewResultsAndDismiss = async (notifId, roomCode) => {
+    // Immediately remove from UI and mark read on server
+    setNotifications(prev => prev.filter(item => item.id !== notifId));
+    try {
+      await apiRequest(`/api/friends/notifications/${notifId}/read`, { method: 'POST' });
+    } catch (err) {
+      console.error('Failed to dismiss notification:', err);
     }
-  }, [isOpen, initialTab]);
+    onNotificationsUpdated?.();
+    onClose();
+    navigate(`/results/${roomCode}`);
+  };
 
   // Handle Accept or Reject Friend Request
   const handleRespondFriend = async (friendshipId, action) => {
@@ -130,6 +175,29 @@ export default function FriendsModal({ isOpen, onClose, initialTab = 'friends' }
     }
   };
 
+  // Dismiss viewed "friend_accepted" notifications when closing or leaving Notifications tab
+  const dismissViewedFriendAccepted = async () => {
+    const acceptedNotifs = notifications.filter(
+      n => n.type === 'friend_accepted' && n.status === 'unread'
+    );
+    if (acceptedNotifs.length === 0) return;
+
+    setNotifications(prev => prev.filter(n => n.type !== 'friend_accepted'));
+    await Promise.all(
+      acceptedNotifs.map(n =>
+        apiRequest(`/api/friends/notifications/${n.id}/read`, { method: 'POST' }).catch(() => {})
+      )
+    );
+    onNotificationsUpdated?.();
+  };
+
+  const handleCloseModal = () => {
+    if (activeTab === 'notifications') {
+      dismissViewedFriendAccepted();
+    }
+    onClose();
+  };
+
   // When 5-second countdown finishes, enter Arena!
   const handleCountdownFinish = () => {
     setCountdownActive(false);
@@ -150,7 +218,12 @@ export default function FriendsModal({ isOpen, onClose, initialTab = 'friends' }
           <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-900/90">
             <div className="flex items-center gap-2">
               <button
-                onClick={() => setActiveTab('friends')}
+                onClick={() => {
+                  if (activeTab === 'notifications') {
+                    dismissViewedFriendAccepted();
+                  }
+                  setActiveTab('friends');
+                }}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
                   activeTab === 'friends'
                     ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
@@ -176,7 +249,7 @@ export default function FriendsModal({ isOpen, onClose, initialTab = 'friends' }
             </div>
 
             <button
-              onClick={onClose}
+              onClick={handleCloseModal}
               className="text-slate-400 hover:text-white p-1 rounded-lg"
             >
               <X className="w-5 h-5" />
@@ -342,44 +415,83 @@ export default function FriendsModal({ isOpen, onClose, initialTab = 'friends' }
                     <h4 className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
                       Notifications Log
                     </h4>
-                    {notifications.filter(n => n.data?.subType !== 'duel_invite').map(n => (
-                      <div
-                        key={n.id}
-                        className="p-3 bg-slate-950/60 border border-slate-800 rounded-xl text-xs flex items-start gap-2.5"
-                      >
-                        <Bell className="w-4 h-4 text-indigo-400 flex-shrink-0 mt-0.5" />
-                        <div className="flex-1">
-                          <p className="text-slate-200">{n.message}</p>
-                          <div className="flex items-center justify-between mt-1.5">
-                            <span className="text-[10px] text-slate-500 font-mono">
-                              {new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                            {n.data?.subType === 'contest_invite' && (
-                              <button
-                                onClick={() => {
-                                  onClose();
-                                  navigate('/contests');
-                                }}
-                                className="text-[11px] font-bold text-indigo-400 hover:text-indigo-300"
-                              >
-                                View Contests →
-                              </button>
+                    {notifications.filter(n => n.data?.subType !== 'duel_invite').map(n => {
+                      const cInfo = n.contestInfo;
+                      const isContestNotif = n.data?.subType === 'contest_invite' || n.data?.subType === 'contest_ended';
+                      const startMs = cInfo?.startMs || 0;
+                      const endMs = cInfo?.endMs || 0;
+                      const isEnded =
+                        n.data?.subType === 'contest_ended' ||
+                        cInfo?.status === 'finished' ||
+                        (endMs > 0 && now >= endMs);
+                      const isLive = !isEnded && startMs > 0 && now >= startMs;
+                      const isUpcoming = !isEnded && !isLive && startMs > 0 && now < startMs;
+                      const roomCode = cInfo?.roomCode || n.data?.roomCode;
+
+                      return (
+                        <div
+                          key={n.id}
+                          className="p-3 bg-slate-950/60 border border-slate-800 rounded-xl text-xs flex items-start gap-2.5"
+                        >
+                          <Bell className={`w-4 h-4 flex-shrink-0 mt-0.5 ${isLive ? 'text-emerald-400 animate-pulse' : isEnded ? 'text-amber-400' : 'text-indigo-400'}`} />
+                          <div className="flex-1">
+                            {isContestNotif && (
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold font-mono ${
+                                  isLive
+                                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                                    : isUpcoming
+                                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                    : 'bg-slate-800 text-slate-300 border border-slate-700'
+                                }`}>
+                                  {isLive ? '● LIVE NOW' : isUpcoming ? 'STARTING SOON' : 'ENDED'}
+                                </span>
+
+                                {isUpcoming && (
+                                  <span className="text-[11px] font-mono font-bold text-amber-300">
+                                    Starts in {formatTimer(startMs)}
+                                  </span>
+                                )}
+                                {isLive && endMs > 0 && (
+                                  <span className="text-[11px] font-mono font-bold text-emerald-400">
+                                    Ends in {formatTimer(endMs)}
+                                  </span>
+                                )}
+                              </div>
                             )}
-                            {n.data?.subType === 'contest_ended' && n.data?.roomCode && (
-                              <button
-                                onClick={() => {
-                                  onClose();
-                                  navigate(`/results/${n.data.roomCode}`);
-                                }}
-                                className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300"
-                              >
-                                View Results →
-                              </button>
-                            )}
+
+                            <p className="text-slate-200">{n.message}</p>
+
+                            <div className="flex items-center justify-between mt-1.5">
+                              <span className="text-[10px] text-slate-500 font-mono">
+                                {new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </span>
+
+                              {isContestNotif && !isEnded && (
+                                <button
+                                  onClick={() => {
+                                    onClose();
+                                    navigate('/contests');
+                                  }}
+                                  className="text-[11px] font-bold text-indigo-400 hover:text-indigo-300"
+                                >
+                                  {isLive ? 'Join Contest →' : 'View Contests →'}
+                                </button>
+                              )}
+
+                              {isContestNotif && isEnded && roomCode && (
+                                <button
+                                  onClick={() => handleViewResultsAndDismiss(n.id, roomCode)}
+                                  className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300"
+                                >
+                                  View Results →
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 

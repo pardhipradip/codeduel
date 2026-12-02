@@ -1,21 +1,26 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Swords, LogOut, User, Trophy, LayoutDashboard, Code, Users, Bell, Calendar, PlusCircle, Shield } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
+import { supabase } from '../lib/supabaseClient';
 import FriendsModal from './FriendsModal';
 
 export default function Navbar() {
   const { user, profile, isAdmin, signOut } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  // Hide navbar completely for students inside the live exam arena (full-screen exam lock)
+  const isStudentInArena = !isAdmin && location.pathname.startsWith('/arena/');
 
   const [friendsModalOpen, setFriendsModalOpen] = useState(false);
   const [modalTab, setModalTab] = useState('friends');
   const [unreadCount, setUnreadCount] = useState(0);
 
-  // Check unread notifications count
+  // Check unread notifications count (Students only)
   const checkNotifications = async () => {
-    if (!user) return;
+    if (!user || isAdmin) return;
     try {
       const data = await apiRequest('/api/friends/notifications');
       const unread = (data.notifications || []).filter(n => n.status === 'unread').length;
@@ -26,12 +31,31 @@ export default function Navbar() {
   };
 
   useEffect(() => {
-    if (user) {
-      checkNotifications();
-      const interval = setInterval(checkNotifications, 10000);
-      return () => clearInterval(interval);
+    if (!user || isAdmin) {
+      setUnreadCount(0);
+      return;
     }
-  }, [user]);
+
+    checkNotifications();
+    const interval = setInterval(checkNotifications, 5000);
+
+    const channelId = `navbar-notifs:${user.id}:${Math.random().toString(36).slice(2, 8)}`;
+    const notifChannel = supabase
+      .channel(channelId)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
+        () => {
+          checkNotifications();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      clearInterval(interval);
+      supabase.removeChannel(notifChannel);
+    };
+  }, [user, isAdmin]);
 
   const handleSignOut = async () => {
     try {
@@ -41,6 +65,10 @@ export default function Navbar() {
       console.error('Logout error:', err);
     }
   };
+
+  if (isStudentInArena) {
+    return null;
+  }
 
   return (
     <>
@@ -116,30 +144,46 @@ export default function Navbar() {
                   </button>
                 )}
 
-                {/* Notification Bell */}
-                <button
-                  onClick={() => {
-                    setModalTab('notifications');
-                    setFriendsModalOpen(true);
-                  }}
-                  title="Notifications"
-                  className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors relative"
-                >
-                  <Bell className="w-4 h-4" />
-                  {unreadCount > 0 && (
-                    <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-                  )}
-                </button>
+                {/* Notification Bell (Students Only) */}
+                {!isAdmin && (
+                  <button
+                    onClick={() => {
+                      setModalTab('notifications');
+                      setFriendsModalOpen(true);
+                    }}
+                    title="Notifications"
+                    className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors relative"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {unreadCount > 0 && (
+                      <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                    )}
+                  </button>
+                )}
 
-                {/* User Rating Badge */}
+                {/* User Status / Rating Badge */}
                 <div className="flex items-center gap-2 bg-slate-800/80 border border-slate-700/60 px-3 py-1.5 rounded-lg text-xs font-mono">
-                  <Trophy className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="text-slate-300 font-semibold">
-                    {profile?.username || user.email?.split('@')[0]}
-                  </span>
-                  <span className="text-indigo-400 font-bold bg-indigo-950/60 px-1.5 py-0.5 rounded border border-indigo-800/50">
-                    {profile?.rating ?? 1000}
-                  </span>
+                  {isAdmin ? (
+                    <>
+                      <Shield className="w-3.5 h-3.5 text-amber-400" />
+                      <span className="text-slate-200 font-semibold">
+                        {profile?.username || user.email?.split('@')[0]}
+                      </span>
+                      <span className="text-amber-400 font-bold bg-amber-950/60 px-1.5 py-0.5 rounded border border-amber-800/50">
+                        ADMIN
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                      <span className="text-slate-300 font-semibold">
+                        {profile?.username || user.email?.split('@')[0]}
+                      </span>
+                      <span className="text-indigo-400 font-bold bg-indigo-950/60 px-1.5 py-0.5 rounded border border-indigo-800/50">
+                        {profile?.rating ?? 1000}
+                      </span>
+                    </>
+                  )}
                 </div>
 
                 {/* Sign Out Button */}
@@ -174,8 +218,12 @@ export default function Navbar() {
       {/* Friends & Notifications Modal */}
       <FriendsModal
         isOpen={friendsModalOpen}
-        onClose={() => setFriendsModalOpen(false)}
+        onClose={() => {
+          setFriendsModalOpen(false);
+          checkNotifications();
+        }}
         initialTab={modalTab}
+        onNotificationsUpdated={checkNotifications}
       />
     </>
   );

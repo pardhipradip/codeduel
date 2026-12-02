@@ -4,14 +4,14 @@ import { Play, Loader2, Terminal, RotateCcw, Code } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 
 const STARTER_TEMPLATES = {
-  python: `# Online Python 3.8+ Playground
+  python: `# Python 3.8+ Code Editor
 def main():
     print("Hello, CodeDuel!")
 
 if __name__ == '__main__':
     main()
 `,
-  c: `// Online C (GCC 9.2) Playground
+  c: `// C (GCC 9.2) Code Editor
 #include <stdio.h>
 
 int main() {
@@ -19,7 +19,7 @@ int main() {
     return 0;
 }
 `,
-  cpp: `// Online C++ (G++ 9.2) Playground
+  cpp: `// C++ (G++ 9.2) Code Editor
 #include <iostream>
 using namespace std;
 
@@ -28,6 +28,12 @@ int main() {
     return 0;
 }
 `
+};
+
+const MONACO_LANGUAGES = {
+  python: 'python',
+  c: 'c',
+  cpp: 'cpp'
 };
 
 export default function Practice() {
@@ -68,31 +74,37 @@ export default function Practice() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      {/* Top Toolbar */}
-      <div className="bg-slate-900 border-b border-slate-800 px-6 py-3 flex flex-wrap items-center justify-between gap-4">
+    <div className="h-[calc(100vh-61px)] bg-slate-950 text-slate-100 flex flex-col overflow-hidden">
+      {/* Top Toolbar (Always Visible) */}
+      <div className="shrink-0 bg-slate-900 border-b border-slate-800 px-6 py-2.5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="p-2 bg-emerald-600/20 border border-emerald-500/30 rounded-lg">
             <Code className="w-4 h-4 text-emerald-400" />
           </div>
           <div>
-            <h1 className="text-sm font-bold text-white">Online Code Playground</h1>
+            <h1 className="text-sm font-bold text-white">Online Code Editor</h1>
             <p className="text-[11px] text-slate-400">
-              Practice coding freely in C, C++, or Python with custom input.
+              Select a programming language, write code freely, and compile &amp; run with custom input.
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3">
-          <select
-            value={language}
-            onChange={(e) => handleLanguageChange(e.target.value)}
-            className="bg-slate-950 border border-slate-800 text-white text-xs font-semibold rounded-lg px-3 py-1.5 focus:outline-none focus:border-indigo-500"
-          >
-            <option value="python">Python (3.8.1)</option>
-            <option value="c">C (GCC 9.2)</option>
-            <option value="cpp">C++ (G++ 9.2)</option>
-          </select>
+          <div className="flex items-center gap-2">
+            <label htmlFor="practice-lang" className="text-xs text-slate-400 font-semibold">
+              Language:
+            </label>
+            <select
+              id="practice-lang"
+              value={language}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+              className="bg-slate-950 border border-slate-700 text-white text-xs font-semibold rounded-lg px-3 py-1.5 focus:outline-none focus:border-indigo-500"
+            >
+              <option value="python">Python (3.8.1)</option>
+              <option value="c">C (GCC 9.2)</option>
+              <option value="cpp">C++ (G++ 9.2)</option>
+            </select>
+          </div>
 
           <button
             onClick={() => setSourceCode(STARTER_TEMPLATES[language])}
@@ -107,16 +119,16 @@ export default function Practice() {
             className="px-5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold rounded-lg shadow-md shadow-emerald-600/30 flex items-center gap-1.5 transition-all"
           >
             {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 fill-white" />}
-            Run Code
+            Compile &amp; Run
           </button>
         </div>
       </div>
 
       {/* Main Editor */}
-      <div className="flex-1 min-h-[420px] border-b border-slate-800">
+      <div className="flex-1 min-h-0 border-b border-slate-800">
         <Editor
-          height="55vh"
-          language={language === 'c' || language === 'cpp' ? 'cpp' : 'python'}
+          height="100%"
+          language={MONACO_LANGUAGES[language] || 'python'}
           value={sourceCode}
           onChange={(val) => setSourceCode(val || '')}
           theme="vs-dark"
@@ -130,7 +142,7 @@ export default function Practice() {
       </div>
 
       {/* Bottom Input & Output Console */}
-      <div className="grid grid-cols-1 md:grid-cols-2 bg-slate-950 min-h-[200px]">
+      <div className="shrink-0 grid grid-cols-1 md:grid-cols-2 bg-slate-950 h-52">
         {/* Custom Input (stdin) */}
         <div className="border-b md:border-b-0 md:border-r border-slate-800 p-4 flex flex-col">
           <label className="text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-2">
@@ -172,7 +184,7 @@ export default function Practice() {
                 )}
               </>
             ) : (
-              <span className="text-slate-600">Click "Run Code" to see your program output here.</span>
+              <span className="text-slate-600">Click &quot;Compile &amp; Run&quot; to see your program output here.</span>
             )}
           </div>
         </div>

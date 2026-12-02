@@ -18,6 +18,7 @@ const {
   createContest,
   getContests,
   joinContest,
+  abortStudentExam,
   cancelStudent,
   getRoomViolations
 } = require('../services/roomService');
@@ -282,6 +283,20 @@ router.get('/:id/violations', requireAuth, requireAdmin, async (req, res) => {
     return res.status(200).json({ students });
   } catch (err) {
     console.error('[GET /api/rooms/:id/violations] Error:', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+// POST /api/rooms/:id/abort-exam - Student voluntarily ends/aborts their exam
+router.post('/:id/abort-exam', requireAuth, async (req, res) => {
+  try {
+    const result = await abortStudentExam({
+      userId: req.user.id,
+      roomId: req.params.id
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error('[POST /api/rooms/:id/abort-exam] Error:', err.message);
     return res.status(400).json({ error: err.message });
   }
 });

@@ -12,6 +12,7 @@ import {
   Lock
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 
 export default function CreateContest() {
@@ -44,20 +45,38 @@ export default function CreateContest() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    async function fetchQuestions() {
-      try {
-        const data = await apiRequest('/api/questions');
-        setQuestions(data.questions || []);
-        if (data.questions?.length > 0) {
-          setSelectedQuestionId(data.questions[0].id);
-        }
-      } catch (err) {
-        console.error('Failed to load questions:', err);
-      } finally {
-        setLoadingQuestions(false);
+  const fetchQuestions = async () => {
+    setLoadingQuestions(true);
+    try {
+      const data = await apiRequest('/api/questions');
+      const list = data.questions || [];
+      setQuestions(list);
+      if (list.length > 0) {
+        setSelectedQuestionId(list[0].id);
       }
+    } catch (err) {
+      console.warn('API /api/questions unreachable, falling back to Supabase:', err.message);
+      try {
+        const { data: sbQuestions, error: sbErr } = await supabase
+          .from('questions')
+          .select('id, title, difficulty')
+          .order('difficulty', { ascending: true });
+        if (sbErr) throw sbErr;
+        const list = sbQuestions || [];
+        setQuestions(list);
+        if (list.length > 0) {
+          setSelectedQuestionId(list[0].id);
+        }
+      } catch (fallbackErr) {
+        console.error('Failed to load questions:', fallbackErr);
+        setError('Could not load contest problems. Make sure the backend server is running.');
+      }
+    } finally {
+      setLoadingQuestions(false);
     }
+  };
+
+  useEffect(() => {
     fetchQuestions();
   }, []);
 
@@ -100,8 +119,8 @@ export default function CreateContest() {
           antiCheat,
           maxViolations: parseInt(maxViolations),
           violationAction,
-          requireFullscreen,
-          blockPaste
+          requireFullscreen: antiCheat ? requireFullscreen : false,
+          blockPaste: antiCheat ? blockPaste : false
         })
       });
       navigate('/contests');
@@ -169,10 +188,22 @@ export default function CreateContest() {
             </label>
             {loadingQuestions ? (
               <div className="text-xs text-slate-500 py-2">Loading questions...</div>
+            ) : questions.length === 0 ? (
+              <div className="flex items-center justify-between bg-slate-950 border border-red-900/50 rounded-xl py-2.5 px-3 text-xs text-red-300">
+                <span>No contest problems loaded. Please check backend/database connection.</span>
+                <button
+                  type="button"
+                  onClick={fetchQuestions}
+                  className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-semibold"
+                >
+                  Retry
+                </button>
+              </div>
             ) : (
               <select
                 value={selectedQuestionId}
                 onChange={(e) => setSelectedQuestionId(e.target.value)}
+                required
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 px-3 text-xs text-white focus:outline-none focus:border-indigo-500"
               >
                 {questions.map((q) => (

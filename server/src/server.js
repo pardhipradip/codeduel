@@ -72,9 +72,23 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal server error occurred.' });
 });
 
-// Start the server
-app.listen(PORT, () => {
-  console.log(`[CodeDuel Server] Running on port ${PORT}`);
-  console.log(`[CodeDuel Server] Accepting requests from: ${CLIENT_URL}`);
-  console.log(`[CodeDuel Server] Health check available at http://localhost:${PORT}/api/health`);
-});
+// Start the server with dynamic port fallback if port is blocked by Windows/Hyper-V
+function startServer(portToTry) {
+  const server = app.listen(portToTry, '0.0.0.0', () => {
+    console.log(`[CodeDuel Server] Running on port ${portToTry}`);
+    console.log(`[CodeDuel Server] Accepting requests from: ${CLIENT_URL}`);
+    console.log(`[CodeDuel Server] Health check available at http://localhost:${portToTry}/api/health`);
+  });
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE' || err.code === 'EACCES') {
+      const nextPort = Number(portToTry) + 1;
+      console.warn(`[CodeDuel Server] Port ${portToTry} is in use / reserved by Windows. Retrying on port ${nextPort}...`);
+      startServer(nextPort);
+    } else {
+      console.error('[CodeDuel Server] Server fatal error:', err);
+    }
+  });
+}
+
+startServer(PORT);

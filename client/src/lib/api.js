@@ -9,7 +9,7 @@
 
 import { supabase } from './supabaseClient';
 
-const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/+$/, '');
+const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5001').replace(/\/+$/, '');
 
 export async function apiRequest(endpoint, options = {}) {
   // Get active session token
@@ -22,10 +22,37 @@ export async function apiRequest(endpoint, options = {}) {
     ...options.headers,
   };
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      ...options,
+      headers,
+    });
+  } catch (err) {
+    // If connection refused on configured port, try alternative port (5001 <-> 5000)
+    const alternatePortUrl = API_BASE_URL.includes(':5001')
+      ? API_BASE_URL.replace(':5001', ':5000')
+      : API_BASE_URL.includes(':5000')
+      ? API_BASE_URL.replace(':5000', ':5001')
+      : null;
+
+    if (alternatePortUrl) {
+      try {
+        response = await fetch(`${alternatePortUrl}${endpoint}`, {
+          ...options,
+          headers,
+        });
+      } catch (altErr) {
+        throw new Error(
+          'Backend API is unreachable. Please verify that the backend server is running (npm run dev in /server).'
+        );
+      }
+    } else {
+      throw new Error(
+        'Backend API is unreachable. Please verify that the backend server is running.'
+      );
+    }
+  }
 
   const data = await response.json().catch(() => ({}));
 

@@ -227,45 +227,7 @@ export default function CreateRoom() {
             </div>
           </div>
 
-          {/* 3. Visibility */}
-          <div>
-            <label className="block text-xs font-bold text-slate-200 mb-2">
-              Room Privacy
-            </label>
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setIsPublic(true)}
-                className={`p-3 rounded-xl border text-left transition-colors ${
-                  isPublic
-                    ? 'bg-indigo-950/40 border-indigo-500 text-white'
-                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                }`}
-              >
-                <div className="font-bold text-xs flex items-center justify-between">
-                  Public Room {isPublic && <Check className="w-4 h-4 text-indigo-400" />}
-                </div>
-                <div className="text-[11px] text-slate-500 mt-1">Listed in the lobby for anyone to join</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsPublic(false)}
-                className={`p-3 rounded-xl border text-left transition-colors ${
-                  !isPublic
-                    ? 'bg-indigo-950/40 border-indigo-500 text-white'
-                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                }`}
-              >
-                <div className="font-bold text-xs flex items-center justify-between">
-                  Private Room {!isPublic && <Check className="w-4 h-4 text-indigo-400" />}
-                </div>
-                <div className="text-[11px] text-slate-500 mt-1">Accessible only with 6-character code</div>
-              </button>
-            </div>
-          </div>
-
-          {/* 4. Winning Criteria Chain */}
+          {/* 3. Winning Criteria Chain */}
           <div>
             <label className="block text-xs font-bold text-slate-200 mb-1 flex items-center gap-1.5">
               <Trophy className="w-4 h-4 text-amber-400" /> Ranking Engine Priority Order

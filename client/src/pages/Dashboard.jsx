@@ -31,10 +31,13 @@ export default function Dashboard() {
   const [loadingHistory, setLoadingHistory] = useState(true);
 
   const rating = profile?.rating ?? 1000;
-  const wins = profile?.wins ?? 0;
-  const losses = profile?.losses ?? 0;
-  const totalMatches = wins + losses;
+  const derivedWins = contestResults.filter(r => r.rank === 1).length;
+  const derivedLosses = contestResults.filter(r => r.rank > 1).length;
+  const wins = Math.max(profile?.wins ?? 0, derivedWins);
+  const losses = Math.max(profile?.losses ?? 0, derivedLosses);
+  const totalMatches = Math.max(wins + losses, contestResults.length);
   const winRate = totalMatches > 0 ? Math.round((wins / totalMatches) * 100) : 0;
+  const ratingDeltaFromBase = rating - 1000;
   const username = profile?.username || user?.email?.split('@')[0] || 'Duelist';
 
   useEffect(() => {
@@ -53,13 +56,21 @@ export default function Dashboard() {
           .order('submitted_at', { ascending: false })
           .limit(6);
 
-        // Fetch student's official contest results
+        // Fetch student's official contest & 1v1 duel results (deduplicated by room_id)
         const { data: resRows } = await supabase
           .from('results')
           .select('*, rooms(code, title, is_contest, scheduled_start)')
           .eq('user_id', user.id)
           .order('created_at', { ascending: false })
-          .limit(6);
+          .limit(20);
+
+        const seenRoomIds = new Set();
+        const uniqueResults = [];
+        for (const r of (resRows || [])) {
+          if (r.room_id && seenRoomIds.has(r.room_id)) continue;
+          if (r.room_id) seenRoomIds.add(r.room_id);
+          uniqueResults.push(r);
+        }
 
         // Fetch user badges
         const { data: achs } = await supabase
@@ -68,7 +79,7 @@ export default function Dashboard() {
           .eq('user_id', user.id);
 
         setSubmissions(subs || []);
-        setContestResults(resRows || []);
+        setContestResults(uniqueResults.slice(0, 8));
         setAchievements(achs || []);
 
         // Fetch scheduled contests
@@ -166,7 +177,12 @@ export default function Dashboard() {
               <Trophy className="w-4 h-4 text-amber-400" />
             </div>
             <p className="text-2xl font-black text-white">{rating}</p>
-            <p className="text-[11px] text-slate-500 mt-1">K-factor 32 Pairwise</p>
+            <p className="text-[11px] text-slate-500 mt-1">
+              K-32 Elo{' '}
+              <span className={ratingDeltaFromBase >= 0 ? 'text-emerald-400 font-semibold' : 'text-red-400 font-semibold'}>
+                ({ratingDeltaFromBase >= 0 ? `+${ratingDeltaFromBase}` : ratingDeltaFromBase} net)
+              </span>
+            </p>
           </div>
 
           {/* Wins */}
@@ -199,6 +215,32 @@ export default function Dashboard() {
             <p className="text-[11px] text-slate-500 mt-1">{totalMatches} total matches</p>
           </div>
         </div>
+        )}
+
+        {/* Admin Contest Management Overview Metrics */}
+        {isAdmin && (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="bg-slate-900/70 border border-slate-800 p-5 rounded-xl">
+              <span className="text-xs text-slate-400 font-medium block mb-2">Total Contests Hosted</span>
+              <p className="text-2xl font-black text-white">{contests.length}</p>
+              <p className="text-[11px] text-slate-500 mt-1">Platform Total</p>
+            </div>
+            <div className="bg-slate-900/70 border border-slate-800 p-5 rounded-xl">
+              <span className="text-xs text-slate-400 font-medium block mb-2">Active / Live</span>
+              <p className="text-2xl font-black text-emerald-400">{contests.filter(c => c.status === 'live').length}</p>
+              <p className="text-[11px] text-slate-500 mt-1">Accepting submissions</p>
+            </div>
+            <div className="bg-slate-900/70 border border-slate-800 p-5 rounded-xl">
+              <span className="text-xs text-slate-400 font-medium block mb-2">Upcoming</span>
+              <p className="text-2xl font-black text-amber-400">{contests.filter(c => c.status === 'waiting').length}</p>
+              <p className="text-[11px] text-slate-500 mt-1">Scheduled for students</p>
+            </div>
+            <div className="bg-slate-900/70 border border-slate-800 p-5 rounded-xl">
+              <span className="text-xs text-slate-400 font-medium block mb-2">Completed</span>
+              <p className="text-2xl font-black text-indigo-400">{contests.filter(c => c.status === 'finished').length}</p>
+              <p className="text-[11px] text-slate-500 mt-1">Official rankings finalized</p>
+            </div>
+          </div>
         )}
 
         {/* Scheduled Contests Overview */}
@@ -275,50 +317,97 @@ export default function Dashboard() {
               <Award className="w-4 h-4 text-indigo-400" /> Badges & Achievements
             </h3>
             <div className="space-y-3">
-              {/* Badge 1 */}
-              <div className={`p-3 rounded-xl border flex items-center gap-3 transition-colors ${
-                hasBadge('First Win') || wins > 0
-                  ? 'bg-amber-950/20 border-amber-800/60 text-white'
-                  : 'bg-slate-950/70 border-slate-800/80 opacity-50'
-              }`}>
-                <div className={`p-2 rounded-lg ${hasBadge('First Win') || wins > 0 ? 'bg-amber-500/20 text-amber-400' : 'bg-slate-800 text-slate-500'}`}>
-                  <Trophy className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold">First Win</h4>
-                  <p className="text-[11px] text-slate-400">Claim 1st place in a live competitive match</p>
-                </div>
-              </div>
+              {/* Badge 1: First Win */}
+              {(() => {
+                const unlocked = hasBadge('First Win') || wins > 0;
+                return (
+                  <div className={`p-3 rounded-xl border flex items-center justify-between gap-3 transition-colors ${
+                    unlocked
+                      ? 'bg-amber-950/20 border-amber-800/60 text-white'
+                      : 'bg-slate-950/70 border-slate-800/80 opacity-50'
+                  }`}>
+                    <div className="flex items-center gap-3">
+                      <div className={`p-2 rounded-lg ${unlocked ? 'bg-amber-500/20 text-amber-400' : 'bg-slate-800 text-slate-500'}`}>
+                        <Trophy className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold">First Win</h4>
+                        <p className="text-[11px] text-slate-400">Claim 1st place in a live competitive contest</p>
+                      </div>
+                    </div>
+                    {unlocked && <span className="text-[10px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-full">Unlocked</span>}
+                  </div>
+                );
+              })()}
 
-              {/* Badge 2 */}
-              <div className={`p-3 rounded-xl border flex items-center gap-3 transition-colors ${
-                hasBadge('Speed Demon')
-                  ? 'bg-indigo-950/20 border-indigo-800/60 text-white'
-                  : 'bg-slate-950/70 border-slate-800/80 opacity-50'
-              }`}>
-                <div className={`p-2 rounded-lg ${hasBadge('Speed Demon') ? 'bg-indigo-500/20 text-indigo-400' : 'bg-slate-800 text-slate-500'}`}>
-                  <Clock className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold">Speed Demon</h4>
-                  <p className="text-[11px] text-slate-400">Solve all test cases under 3 minutes</p>
-                </div>
-              </div>
+              {/* Badge 2: Speed Demon */}
+              {(() => {
+                const unlocked = hasBadge('Speed Demon') || contestResults.some(r => r.tests_passed >= 3 && r.finish_time > 0 && r.finish_time <= 180);
+                return (
+                  <div className={`p-3 rounded-xl border flex items-center justify-between gap-3 transition-colors ${
+                    unlocked
+                      ? 'bg-indigo-950/20 border-indigo-800/60 text-white'
+                      : 'bg-slate-950/70 border-slate-800/80 opacity-50'
+                  }`}>
+                    <div className="flex items-center gap-3">
+                      <div className={`p-2 rounded-lg ${unlocked ? 'bg-indigo-500/20 text-indigo-400' : 'bg-slate-800 text-slate-500'}`}>
+                        <Clock className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold">Speed Demon</h4>
+                        <p className="text-[11px] text-slate-400">Solve all test cases under 3 minutes</p>
+                      </div>
+                    </div>
+                    {unlocked && <span className="text-[10px] font-bold text-indigo-300 bg-indigo-500/10 border border-indigo-500/30 px-2 py-0.5 rounded-full">Unlocked</span>}
+                  </div>
+                );
+              })()}
 
-              {/* Badge 3 */}
-              <div className={`p-3 rounded-xl border flex items-center gap-3 transition-colors ${
-                hasBadge('Efficiency Master')
-                  ? 'bg-emerald-950/20 border-emerald-800/60 text-white'
-                  : 'bg-slate-950/70 border-slate-800/80 opacity-50'
-              }`}>
-                <div className={`p-2 rounded-lg ${hasBadge('Efficiency Master') ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800 text-slate-500'}`}>
-                  <Cpu className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold">Efficiency Master</h4>
-                  <p className="text-[11px] text-slate-400">Score below 20 on the hidden benchmark</p>
-                </div>
-              </div>
+              {/* Badge 3: Efficiency Master */}
+              {(() => {
+                const unlocked = hasBadge('Efficiency Master') || contestResults.some(r => r.efficiency > 0 && r.efficiency <= 20);
+                return (
+                  <div className={`p-3 rounded-xl border flex items-center justify-between gap-3 transition-colors ${
+                    unlocked
+                      ? 'bg-emerald-950/20 border-emerald-800/60 text-white'
+                      : 'bg-slate-950/70 border-slate-800/80 opacity-50'
+                  }`}>
+                    <div className="flex items-center gap-3">
+                      <div className={`p-2 rounded-lg ${unlocked ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800 text-slate-500'}`}>
+                        <Cpu className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold">Efficiency Master</h4>
+                        <p className="text-[11px] text-slate-400">Score below 20 on the hidden benchmark</p>
+                      </div>
+                    </div>
+                    {unlocked && <span className="text-[10px] font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full">Unlocked</span>}
+                  </div>
+                );
+              })()}
+
+              {/* Badge 4: Contest Challenger (For all active participants, win or lose) */}
+              {(() => {
+                const unlocked = totalMatches > 0 || contestResults.length > 0;
+                return (
+                  <div className={`p-3 rounded-xl border flex items-center justify-between gap-3 transition-colors ${
+                    unlocked
+                      ? 'bg-sky-950/20 border-sky-800/60 text-white'
+                      : 'bg-slate-950/70 border-slate-800/80 opacity-50'
+                  }`}>
+                    <div className="flex items-center gap-3">
+                      <div className={`p-2 rounded-lg ${unlocked ? 'bg-sky-500/20 text-sky-400' : 'bg-slate-800 text-slate-500'}`}>
+                        <Sparkles className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold">Contest Challenger</h4>
+                        <p className="text-[11px] text-slate-400">Compete in an official scheduled contest</p>
+                      </div>
+                    </div>
+                    {unlocked && <span className="text-[10px] font-bold text-sky-300 bg-sky-500/10 border border-sky-500/30 px-2 py-0.5 rounded-full">Unlocked</span>}
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
@@ -357,9 +446,16 @@ export default function Dashboard() {
                           {res.rank === 1 ? '🥇 #1' : res.rank === 2 ? '🥈 #2' : res.rank === 3 ? '🥉 #3' : `#${res.rank}`}
                         </span>
                         <div>
-                          <span className="font-bold text-white block">
-                            {res.rooms?.title || `Contest #${res.rooms?.code || ''}`}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-white">
+                              {res.rooms?.title || (res.rooms?.is_contest ? `Contest #${res.rooms?.code || ''}` : `1v1 Duel #${res.rooms?.code || ''}`)}
+                            </span>
+                            {res.rooms && !res.rooms.is_contest && (
+                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                                ⚔️ 1v1 Duel
+                              </span>
+                            )}
+                          </div>
                           <span className="text-[10px] text-slate-400 font-mono">
                             Tests: <strong className="text-emerald-400">{res.tests_passed}/3</strong> • Eff: {res.efficiency || '--'} • Rating:{' '}
                             <strong className={res.rating_change >= 0 ? 'text-emerald-400' : 'text-red-400'}>
