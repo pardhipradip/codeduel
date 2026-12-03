@@ -374,6 +374,8 @@ export default function Arena() {
   const isPlayer = currentMember?.role === 'player';
   const isSpectator = currentMember?.role === 'spectator';
   const isHost = room?.host_id === user?.id;
+  // In a 1v1 Duel (is_contest = false), the challenger (host_id) is an active player, NOT an Admin Monitor.
+  const isContestMonitor = isAdmin || (isHost && Boolean(room?.is_contest));
 
   // 4b. Anti-Cheat Engine Violation Reporter
   const reportViolation = async (type, durationMs = 0) => {
@@ -644,7 +646,7 @@ export default function Arena() {
 
   // 7. Host Ends Match
   const handleHostEndMatch = async () => {
-    if (!isHost || !room) return;
+    if (!isContestMonitor || !room) return;
     if (window.confirm('Are you sure you want to end this match for all contestants?')) {
       try {
         await apiRequest(`/api/rooms/${room.id}/end`, { method: 'POST' });
@@ -706,7 +708,7 @@ export default function Arena() {
 
   // Student Exam Lock: Back-button block + Unload guard + gesture-based Fullscreen (when required)
   useEffect(() => {
-    const isActiveStudent = !isAdmin && !isHost && isPlayer && !matchEnded && !disqualified;
+    const isActiveStudent = !isContestMonitor && isPlayer && !matchEnded && !disqualified;
     if (!isActiveStudent) return;
 
     // Trigger browser fullscreen on first user gesture when fullscreen is required
@@ -738,7 +740,7 @@ export default function Arena() {
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [isAdmin, isHost, isPlayer, matchEnded, disqualified, room?.anti_cheat, room?.require_fullscreen]);
+  }, [isContestMonitor, isPlayer, matchEnded, disqualified, room?.anti_cheat, room?.require_fullscreen]);
 
   const handleAbortExam = async () => {
     if (!room?.id) return;
@@ -785,7 +787,7 @@ export default function Arena() {
   const players = room?.members?.filter(m => m.role === 'player') || [];
 
   return (
-    <div className={`${!isAdmin && !isHost ? 'fixed inset-0 z-50' : 'min-h-screen'} bg-slate-950 text-slate-100 flex flex-col overflow-hidden`}>
+    <div className={`${!isContestMonitor ? 'fixed inset-0 z-50' : 'min-h-screen'} bg-slate-950 text-slate-100 flex flex-col overflow-hidden`}>
       
       {/* Top Combat Bar */}
       <header className="bg-slate-900 border-b border-slate-800 px-6 py-2.5 flex items-center justify-between gap-4">
@@ -836,8 +838,8 @@ export default function Arena() {
             <span className="hidden sm:inline">Leaderboard</span>
           </button>
 
-          {/* Host Panel Button */}
-          {isHost && (
+          {/* Host Panel Button (Contest Monitors Only) */}
+          {isContestMonitor && (
             <button
               onClick={() => setShowHostPanel(!showHostPanel)}
               className="px-3 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5"
@@ -860,11 +862,11 @@ export default function Arena() {
 
           {/* Role Pill */}
           <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/30">
-            {isHost || isAdmin ? 'Admin Monitor' : 'Student Exam'}
+            {isContestMonitor ? 'Admin Monitor' : room?.is_contest ? 'Student Exam' : '1v1 Duel'}
           </span>
 
           {/* Top-Right End Exam Button (Students Only) */}
-          {!isAdmin && !isHost && isPlayer && !matchEnded && !disqualified && (
+          {!isContestMonitor && isPlayer && !matchEnded && !disqualified && (
             <button
               onClick={handleAbortExam}
               className="px-3.5 py-1.5 bg-red-600 hover:bg-red-500 text-white text-xs font-bold rounded-lg shadow-md shadow-red-600/30 transition-colors flex items-center gap-1.5"
@@ -941,7 +943,7 @@ export default function Arena() {
       )}
 
       {/* Main Arena Workspace */}
-      {(isAdmin || isHost) ? (
+      {isContestMonitor ? (
         <div className="flex-1 p-6 md:p-8 max-w-6xl w-full mx-auto space-y-6 overflow-y-auto">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/70 border border-slate-800 p-5 rounded-2xl">
             <div>
@@ -1235,7 +1237,7 @@ export default function Arena() {
       )}
 
       {/* Host Admin Panel Modal */}
-      {showHostPanel && isHost && (
+      {showHostPanel && isContestMonitor && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl relative space-y-4">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">

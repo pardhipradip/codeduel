@@ -459,6 +459,13 @@ router.post('/duel-respond', requireAuth, async (req, res) => {
           .eq('user_id', userId);
       }
 
+      // Ensure the duel room is marked live with started_at so the timer starts for both duelists
+      await supabaseAdmin
+        .from('rooms')
+        .update({ status: 'live', started_at: new Date().toISOString() })
+        .eq('id', roomId)
+        .neq('status', 'live');
+
       return res.status(200).json({ success: true, action: 'accept', roomCode });
     }
 
